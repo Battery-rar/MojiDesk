@@ -43,7 +43,9 @@ jobs:
           -parallel-testing-enabled NO test CODE_SIGN_IDENTITY=-
       - name: Build and package
         run: bash Tools/package-release.sh "$RUNNER_TEMP/mojidesk-build" "$RUNNER_TEMP/mojidesk-package"
-      - uses: actions/upload-artifact@v4
+      - name: Upload release candidate only after distribution review
+        if: startsWith(github.ref, 'refs/tags/v') && vars.MOJIDESK_DISTRIBUTION_APPROVED == 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: mojidesk-macos
           path: |
@@ -52,7 +54,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   release:
-    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' && vars.MOJIDESK_DISTRIBUTION_APPROVED == 'true'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
