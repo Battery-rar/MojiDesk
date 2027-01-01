@@ -1,0 +1,57 @@
+# Xcode, build products and local test runs
+.DS_Store
+._*
+.build/
+build/
+DerivedData/
+artifacts/
+xcuserdata/
+*.xcuserstate
+*.xcresult/
+*.xcarchive/
+*.dSYM/
+*.app/
+*.mlmodelc/
+*.log
+*.zip
+*.dmg
+*.trace/
+*.profraw
+*.profdata
+
+# Local environments and editor state
+.env
+.env.*
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.cache/
+.vscode/
+.idea/
+.codex/
+.agents/
+
+# Keys, local signing and machine overrides
+*.pem
+*.key
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.keychain*
+*.local.xcconfig
+Secrets.xcconfig
+
+# Never commit user libraries or generated previews
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3*
+/Media/
+/Thumbnails/
+/Caches/
+/Docs/*.png
+/TestMedia/
+/SearchSamples/

@@ -1,0 +1,100 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.20000,0.29500,0.97500,1.00000"
+  },
+  "groups": [
+    {
+      "name": "Spark",
+      "layers": [
+        {
+          "image-name": "Spark.svg",
+          "name": "Spark",
+          "fill": {
+            "solid": "extended-srgb:1.0,0.73,0.10,1.0"
+          }
+        }
+      ],
+      "glass": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.43
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.44
+      }
+    },
+    {
+      "name": "Smile",
+      "layers": [
+        {
+          "image-name": "Smile.svg",
+          "name": "Smile",
+          "fill": {
+            "solid": "extended-srgb:0.085,0.145,0.52,1.0"
+          }
+        }
+      ],
+      "glass": false,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.43
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.44
+      }
+    },
+    {
+      "name": "Sticker",
+      "layers": [
+        {
+          "image-name": "Sticker.svg",
+          "name": "Sticker",
+          "fill": {
+            "solid": "extended-srgb:1.0,1.0,1.0,1.0"
+          }
+        }
+      ],
+      "glass": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.43
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.44
+      }
+    },
+    {
+      "name": "Deck",
+      "layers": [
+        {
+          "image-name": "Deck.svg",
+          "name": "Deck",
+          "fill": {
+            "solid": "extended-srgb:0.095,0.88,0.99,1.0"
+          }
+        }
+      ],
+      "glass": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.43
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.44
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
