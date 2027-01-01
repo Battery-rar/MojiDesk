@@ -4,6 +4,10 @@ Swift 6 原生 macOS 菜单栏应用。系统最低版本为 macOS 14，使用�
 
 仓库名为 MojiDesk，应用、Xcode 工程及共享 scheme 沿用 MojiDeck。直接克隆即可构建，项目包含两套离线 Core ML 模型。
 
+## 展示页与下载
+
+[GitHub Releases](https://github.com/Battery-rar/MojiDesk/releases) 提供正式发布的版本。项目的 GitHub Pages 展示页与自动打包流程参见 [发布说明](Docs/Release.md)；设置启用并完成首次部署后展示页将自动查询最新正式 Release。
+
 ## 工程与数据
 
 ```text
