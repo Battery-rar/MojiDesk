@@ -30,7 +30,7 @@
 ## Phase 1 · 快速面板，已实现
 
 1. `LSUIElement` 和 `NSStatusItem` 提供后台入口。启动时只注册一个普通全局热键，首次呼出才打开 SQLite。热键切换先注册新组合，失败时保留旧组合。菜单栏可独立呼出。
-2. `AppDelegate` 保存呼出时的前台应用，按指针所在屏幕的可见区域定位。以 [.nonactivatingPanel](https://developer.apple.com/documentation/appkit/nswindow/stylemask-swift.struct/nonactivatingpanel) 初始化窗口，让它临时接收键盘输入，保持原应用在前台。只有面板可见时存在外部鼠标点击监视器。Esc、失去键窗口状态或发送都会收起并释放面板。
+2. `AppDelegate` 保存呼出时的前台应用，通过辅助功能查询选区末尾的插入点，在其所在屏幕的可见区域定位，无法获取时使用鼠标位置。以 [.nonactivatingPanel](https://developer.apple.com/documentation/appkit/nswindow/stylemask-swift.struct/nonactivatingpanel) 初始化窗口，让它临时接收键盘输入，保持原应用在前台。只有面板可见时存在外部鼠标点击监视器。Esc、失去键窗口状态或发送都会收起并释放面板。
 3. `PickerView` 使用 LazyVGrid。普通分类 8 列，包含颜文字的结果 3 列。只在面板外层使用 [glassEffect](https://developer.apple.com/documentation/swiftui/view/glasseffect%28_%3Ain%3A%29)，编译器低于 Swift 6.2 或系统低于 macOS 26 时回退到系统材质。开启降低透明度时采用窗口底色。输入法有 marked text 时保留候选操作。
 4. `PickerModel` 按空白分词，各词都要命中。完整别名每词 10 分，子串 4 分，历史次数最多加 5 分。同分保持内置顺序。最近使用单独按时间倒序。152 条文本在内存过滤，图片按异步 SQL 查询返回的稳定 ID 顺序显示。
 5. `PasteService` 根据权限、目标进程和当前剪贴板状态选择手动复制或 [按 PID 投递](https://developer.apple.com/documentation/coregraphics/cgevent/posttopid%28_%3A%29)。通过 [changeCount](https://developer.apple.com/documentation/appkit/nspasteboard/changecount) 防止延迟恢复覆盖新的复制结果。按键投递只代表已尝试粘贴。
@@ -48,7 +48,7 @@
 ## Phase 3 · 管理与设置窗口，已实现
 
 - AppWindows 用 NSHostingController 承载两个独立 NSWindow。打开时临时切换普通应用模式，关闭最后一个窗口后释放图库视图并恢复菜单栏模式。管理窗口继续使用 LazyVGrid、单 GIF 播放器和共享缩略图缓存。macOS 26 以上在导入按钮与批量操作栏使用原生玻璃效果。
-- 角色组可以设置系统图标、单个 Emoji 和组内图片封面。侧栏拖动修改排序，网格拖动修改全部图库或当前分组内的顺序。置顶图片排在前面。移出分组时解除对应封面。删除分组只删除关联。最近删除支持恢复，托管原图保留。
+- 角色组可以设置系统图标、单个 Emoji 和组内图片封面。侧栏拖动修改排序，网格拖动修改全部图库或当前分组内的顺序。置顶图片排在前面。移出分组时解除对应封面。删除分组只删除关联。最近删除支持恢复。确认永久删除时，按 UUID 和格式定位托管文件，暂存并校验摘要，在 SQLite 事务中删除关联记录，提交后清理文件和缩略图。启动时根据记录是否仍存在恢复或清理中断的删除。
 - 重复导入只保留文件名与命中次数。另行扫描托管目录时先排除已入库的文件，再按大小、SHA-256 和实际内容比对。用户确认后再次核对路径、文件类型、数据库归属和文件内容，只允许把额外副本移至系统废纸篓。
 - 设置窗口读取 [SMAppService 登录项](https://developer.apple.com/documentation/servicemanagement/smappservice/register%28%29) 的实际状态并展示审批提示。缓存清理只处理缩略图命名规则匹配的文件，不删除托管图片。设置沿用三种快捷键预设。
 - 管理窗口与设置截图来自测试宿主，测试会跳过真实快捷键注册，登录状态也取决于宿主安装位置。真实登录自启、鼠标拖放与系统废纸篓操作需手测。
@@ -72,6 +72,14 @@
 - PickerTabs 和 PickerModel 共享一个展开状态。Emoji 细分为表情、手势、动物和符号。颜文字按开心、低落、激动和日常划分。内置文本 ID 和原有数据不变，展开内容可通过 Tab、⇧Tab 和菜单选择。系统降低动态效果时停用展开动画。
 - 设置和导入按钮位于快速面板底部。图片发送方式移到「粘贴与权限」，全局偏好 imageSendMode 默认自动。图片原始数据、文件和 PNG 降级策略保持不变。
 - [应用图标](../MojiDeck/AppIcon.icon) 使用 [Icon Composer](https://developer.apple.com/icon-composer/) 格式，分为卡片、贴纸、笑脸和星光四层。构建时由 Xcode 生成 Assets.car 与 AppIcon.icns。
+
+### v0.4.2 · 单窗口和导入
+
+- AppWindows 只持有一个 LibraryWindow。图库、设置、关于通过 MainPage 切换，图库网格保留原滚动视图，隐藏时停用输入和辅助功能访问。主窗口使用不透明系统背景，旧系统侧栏采样窗口内部。
+- 快速面板继续使用非激活 NSPanel。玻璃、边缘裁剪、拖入高亮和外部阴影共用同一连续圆角路径。定位以实际可见区域为准，阴影区域不扩大表情网格。
+- 图片文件引用和剪贴板字节共用 ImportSession。原始 GIF、PNG、JPEG 保留原格式，TIFF 转换为 PNG。临时文件在成功、失败或取消后清理。重复文件、最近删除和非图库页面不会接受图片导入。
+- 图库管理的「颜文字」页维护多行草稿，用户确认后写入 SQLite 并同步面板。按换行拆分，保留内部空格，批次内及已有文本去重。新条目使用现有 kaomoji 分组及稳定文本 ID，按批次置于该分组前方，无需数据库迁移。
+- 关于页直接读取包内的许可、组件清单和模型说明。依赖变动时检查 [组件清单](../MojiDeck/Notices/Components.txt)、[模型说明](../MojiDeck/Notices/Model-Attribution.txt) 和 ImportAndNoticeTests，并核对 MojiDeck-LICENSE.txt 与仓库 LICENSE。
 
 ## Phase 5 · 自定义快捷键、可选接管与发布验证
 

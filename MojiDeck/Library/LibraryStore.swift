@@ -205,6 +205,7 @@ actor LibraryStore {
                                                 withIntermediateDirectories: true)
         let db = try Database(url: url)
         try db.migrate()
+        try? recoverDeletions(db)
         connection = db
         return db
     }

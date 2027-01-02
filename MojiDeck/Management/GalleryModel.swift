@@ -6,12 +6,79 @@ final class GalleryModel {
     let store: LibraryStore
     let imports: ImportSession
     let playback = GIFPlayback()
+    var page: MainPage = .gallery {
+        didSet { if page != .gallery { playback.stop() } }
+    }
+    var onKaomojiImport: (([DeckItem]) -> Void)?
+    var kaomoji: [DeckItem] = []
+    var draft = "" { didSet { if draft != oldValue { draftMessage = nil } } }
+    var draftMessage: String?
+    private(set) var savingDraft = false
+    var canPaste: Bool { page == .kaomoji ? !savingDraft : canImport }
+
+    @discardableResult
+    func paste(from board: NSPasteboard) -> Bool {
+        guard canPaste else { return false }
+        guard page == .kaomoji else { return pasteImages(from: board) }
+        guard let text = board.string(forType: .string), !text.isEmpty else {
+            draftMessage = "剪贴板中没有可粘贴的文字。"
+            return false
+        }
+        let separator = draft.isEmpty || draft.last?.isNewline == true ? "" : "\n"
+        guard draft.utf8.count + separator.utf8.count + text.utf8.count <= 256 * 1024 else {
+            draftMessage = KaomojiImport.Failure.tooLarge.errorDescription
+            return false
+        }
+        draft += separator + text
+        return true
+    }
+
+    func loadKaomoji() async {
+        do {
+            let snapshot = try await store.load()
+            if !Task.isCancelled { kaomoji = snapshot.entries.filter { $0.deck == .kaomoji } }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func saveDraft() async {
+        guard page == .kaomoji, !savingDraft else { return }
+        let input = draft
+        savingDraft = true
+        defer { savingDraft = false }
+        do {
+            let result = try await store.importKaomoji(input)
+            if draft == input { draft = "" }
+            draftMessage = "新增 \(result.added.count) 条，跳过重复 \(result.duplicates) 条"
+            if !result.added.isEmpty {
+                onKaomojiImport?(result.added)
+                await loadKaomoji()
+            }
+        } catch {
+            draftMessage = (error as? KaomojiImport.Failure)?.errorDescription ?? "无法保存颜文字，请检查图库后重试。"
+        }
+    }
+
+    var pane: SettingsPane = .general
     var index = LibraryIndex()
     var scope: MediaScope = .all
     var query = ""
     var items: [GridEntry] = []
     var selected = Set<String>()
     var error: String?
+    var pendingDeletion: Set<String>?
+    private(set) var deleting = false
+
+    func confirmDeletion(_ ids: Set<String>) {
+        guard page == .gallery, scope == .trash, !deleting, !ids.isEmpty else { return }
+        playback.stop()
+        deleting = true
+        Task {
+            defer { deleting = false; reload(); onChange?() }
+            do { try await store.permanentlyDelete(ids) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
     var tagText = ""
     var copies: [ExtraCopy] = []
     var scanning = false
@@ -30,14 +97,46 @@ final class GalleryModel {
     var group: RoleGroup? { index.groups.first { $0.id == scope.groupID } }
     var selection: [GridEntry] { items.filter { selected.contains($0.id) } }
     var title: String { group?.title ?? scope.label }
-    var canReorder: Bool { query.isEmpty && (scope == .all || scope.groupID != nil) }
+    var allowsDrop: Bool { page == .gallery && scope.acceptsImports }
+    var canImport: Bool { allowsDrop && !imports.running }
+    var canReorder: Bool { allowsDrop && query.isEmpty && (scope == .all || scope.groupID != nil) }
 
     func open(_ target: MediaScope) {
+        page = .gallery
         scope = target
         selected.removeAll()
         query = ""
         tagText = ""
         reload()
+    }
+
+    @discardableResult
+    func importURLs(_ urls: [URL]) -> Bool {
+        guard canImport else { return false }
+        return startImport(urls.filter(\.isFileURL).map(ImportSource.file))
+    }
+
+    @discardableResult
+    func pasteImages(from board: NSPasteboard) -> Bool {
+        guard canImport else { return false }
+        do {
+            let sources = try ClipboardImages.read(board)
+            guard !sources.isEmpty else {
+                error = "剪贴板中没有可导入的图片。请复制 GIF、PNG、JPEG 文件或截图。"
+                return false
+            }
+            return startImport(sources)
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    private func startImport(_ sources: [ImportSource]) -> Bool {
+        imports.start(sources: sources, store: store, groupID: scope.groupID) { [weak self] in
+            self?.onChange?()
+            self?.reload()
+        }
     }
 
     func reload(debounce: Bool = false) {
@@ -125,6 +224,7 @@ final class GalleryModel {
     }
 
     func drop(_ value: String, onGroup destination: String, copy: Bool) -> Bool {
+        guard allowsDrop else { return false }
         if value.hasPrefix("mojideck.group:") {
             let id = String(value.dropFirst("mojideck.group:".count))
             var order = index.groups.map(\.id)

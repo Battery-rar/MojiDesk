@@ -2,43 +2,54 @@ import SwiftUI
 
 struct GalleryView: View {
     @Bindable var model: GalleryModel
-    let settings: () -> Void
-    let pickFiles: (String?) -> Void
-    let importFiles: ([URL], String?) -> Bool
+    let shortcut: GlobalShortcut
+    let indexing: IndexController
+    let pickFiles: () -> [URL]?
     let showReport: () -> Void
     @State private var dropActive = false
     @State private var tileSize: Double = 118
 
     var body: some View {
         HStack(spacing: 0) {
-            GallerySidebar(model: model, settings: settings)
-            VStack(spacing: 14) {
-                header
-                if model.imports.running || model.imports.report != nil { importStatus }
-                if model.scope == .duplicates { DuplicatePanel(model: model) }
-                thumbnails.disabled(model.loading)
-                if !model.selected.isEmpty { SelectionBar(model: model) }
-                status
-            }
-                .padding(.horizontal, 30)
-                .padding(.top, 49)
-                .padding(.bottom, 18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor))
-                .overlay {
-                    if dropActive { RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, lineWidth: 3) }
+            GallerySidebar(model: model)
+            ZStack {
+                // Keep the live scroll view mounted, including its lazy batches and selection.
+                gallery
+                    .opacity(model.page == .gallery ? 1 : 0)
+                    .disabled(model.page != .gallery || model.deleting)
+                    .allowsHitTesting(model.page == .gallery)
+                    .accessibilityHidden(model.page != .gallery)
+                switch model.page {
+                case .gallery: EmptyView()
+                case .kaomoji: KaomojiLibrary(model: model)
+                case .settings: SettingsView(pane: $model.pane, shortcut: shortcut, indexing: indexing)
+                case .about: AboutView()
                 }
-                .dropDestination(for: URL.self) { urls, _ in
-                    importFiles(urls.filter(\.isFileURL), model.scope.groupID)
-                } isTargeted: { dropActive = $0 }
+            }
         }
+        .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 900, minHeight: 580)
         .ignoresSafeArea(.container, edges: .top)
         .onAppear { model.reload() }
+        .onChange(of: model.page) {
+            dropActive = false
+            if let window = NSApp.keyWindow as? LibraryWindow, window.gallery === model {
+                window.makeFirstResponder(nil)
+                window.title = model.page.rawValue
+            }
+        }
         .onDisappear { model.close() }
         .onChange(of: model.query) {
             model.selected.removeAll()
             model.reload(debounce: true)
+        }
+        .alert("永久删除 \(model.pendingDeletion?.count ?? 0) 张图片？", isPresented: Binding(
+            get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } }
+        ), presenting: model.pendingDeletion) { ids in
+            Button("取消", role: .cancel) {}
+            Button("永久删除", role: .destructive) { model.confirmDeletion(ids) }
+        } message: { _ in
+            Text("这些图片及其标签和使用记录将从 MojiDeck 中永久移除，无法恢复。导入时的外部原文件会保留。")
         }
         .alert("操作未完成", isPresented: Binding(get: { model.error != nil },
               set: { if !$0 { model.error = nil } })) {
@@ -46,10 +57,46 @@ struct GalleryView: View {
         } message: { Text(model.error ?? "") }
     }
 
+    private var gallery: some View {
+        VStack(spacing: 14) {
+            header
+            if model.imports.running || model.imports.report != nil { importStatus }
+            if model.scope == .duplicates { DuplicatePanel(model: model) }
+            dropArea
+            if !model.selected.isEmpty { SelectionBar(model: model) }
+            status
+        }
+        .padding(.horizontal, 30)
+        .padding(.top, 49)
+        .padding(.bottom, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if dropActive && model.canImport {
+                RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, lineWidth: 3).allowsHitTesting(false)
+            }
+        }
+    }
+
+    @ViewBuilder private var dropArea: some View {
+        if !model.scope.acceptsImports {
+            thumbnails.disabled(model.loading)
+        } else {
+            thumbnails.disabled(model.loading)
+                .dropDestination(for: URL.self) { urls, _ in
+                    model.importURLs(urls)
+                } isTargeted: { dropActive = $0 && model.canImport }
+        }
+    }
+
+    private func chooseFiles() {
+        guard model.canImport, let urls = pickFiles() else { return }
+        model.importURLs(urls)
+    }
+
     private var header: some View {
         HStack(spacing: 12) {
             Text(model.title).font(.system(size: 29, weight: .bold)).lineLimit(1)
-            if model.loading { ProgressView().controlSize(.small) }
+            if model.loading || model.deleting { ProgressView().controlSize(.small) }
             Spacer()
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -60,10 +107,17 @@ struct GalleryView: View {
                 }
             }.padding(.horizontal, 12).frame(width: 236, height: 32)
                 .background(.primary.opacity(0.055), in: .capsule)
-            Button("导入图片", systemImage: "plus") { pickFiles(model.scope.groupID) }
-                .modifier(ImportButtonStyle()).controlSize(.large)
-                .disabled(model.imports.running)
-                .keyboardShortcut("i")
+            if model.scope.acceptsImports {
+                Button("从剪贴板导入", systemImage: "clipboard", action: { model.pasteImages(from: .general) })
+                    .labelStyle(.iconOnly).controlSize(.large)
+                    .help("从剪贴板导入图片（⌥⌘V）")
+                    .keyboardShortcut("v", modifiers: [.option, .command])
+                    .disabled(!model.canImport)
+                Button("导入图片", systemImage: "plus", action: chooseFiles)
+                    .modifier(ImportButtonStyle()).controlSize(.large)
+                    .disabled(!model.canImport)
+                    .keyboardShortcut("i")
+            }
         }
     }
 
@@ -105,7 +159,7 @@ struct GalleryView: View {
                     } description: {
                         Text("支持 GIF、PNG 和 JPEG，可一次选择多张。")
                     } actions: {
-                        Button("选择图片…") { pickFiles(model.scope.groupID) }.disabled(model.imports.running)
+                        Button("选择图片…", action: chooseFiles).disabled(!model.canImport)
                     }
                 } else {
                     ContentUnavailableView(model.scope == .duplicates ? "没有重复导入记录" : "这里还没有图片",
@@ -202,6 +256,7 @@ private struct GalleryTile: View {
                 Divider()
                 Button("移到最近删除", role: .destructive) { model.edit(.trash(true), ids: [item.id]) }
             } else {
+                Button("永久删除…", role: .destructive) { model.pendingDeletion = [item.id] }
                 Button("恢复图片") { model.edit(.trash(false), ids: [item.id]) }
             }
             if let file = item.media {
@@ -229,6 +284,9 @@ private struct SelectionBar: View {
                 Text("已选 \(model.selected.count) 张").fontWeight(.semibold)
                 Spacer()
                 if model.scope == .trash {
+                    Button("永久删除…", systemImage: "trash", role: .destructive) {
+                        model.pendingDeletion = model.selected
+                    }
                     Button("恢复图片", systemImage: "arrow.uturn.backward") { model.edit(.trash(false)) }
                 } else {
                     let favorite = model.selection.allSatisfy(\.favorite)

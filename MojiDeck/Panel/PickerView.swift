@@ -10,6 +10,7 @@ struct PickerView: View {
     let pickFiles: () -> Void
     let importFiles: ([URL]) -> Bool
     let showReport: () -> Void
+    @AppStorage(GIFPolicy.defaultKey) private var forceGIF = false
     @State private var targeted = false
 
     @FocusState private var searching: Bool
@@ -29,14 +30,18 @@ struct PickerView: View {
         .modifier(PanelSurface())
         .overlay {
             if targeted {
-                RoundedRectangle(cornerRadius: 24).strokeBorder(.tint, lineWidth: 3)
+                PanelGeometry.shape.strokeBorder(.tint, lineWidth: 3)
                     .allowsHitTesting(false)
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
             importFiles(urls)
         } isTargeted: { targeted = $0 }
+        .clipShape(PanelGeometry.shape)
+        .padding(PanelGeometry.shadowInset)
+        .background { PanelShadow().allowsHitTesting(false) }
         .onAppear { searching = true }
+        .onChange(of: model.tab) { searching = true }
     }
 
     private var searchBar: some View {
@@ -125,6 +130,11 @@ struct PickerView: View {
             footerButton("导入图片", icon: "plus", action: pickFiles)
                 .disabled(model.imports.running)
                 .help("批量导入 GIF、PNG 或 JPG，也可拖到面板")
+            if model.showsMedia && model.imports.report == nil && !model.imports.running {
+                Toggle("默认转 GIF", isOn: $forceGIF)
+                    .font(.caption).toggleStyle(.switch).controlSize(.mini).labelStyle(.titleAndIcon)
+                    .help("修改默认输出规则。设置名单中的 App 始终使用相反的规则。")
+            }
             if !persistent {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                     .help("无法保存图库，本次仅使用内置表情")
@@ -204,9 +214,30 @@ private struct ExpressionButton: View {
     }
 }
 
+enum PanelGeometry {
+    static let shadowInset: CGFloat = 20
+    static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+}
+
+// Only the region outside the glass receives shadow. The transparent window edge stays clear.
+private struct PanelShadow: View {
+    var body: some View {
+        Canvas { context, size in
+            let inset = PanelGeometry.shadowInset
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+            let path = PanelGeometry.shape.path(in: rect)
+            context.clip(to: path, options: .inverse)
+            context.drawLayer { layer in
+                layer.addFilter(.shadow(color: .black.opacity(0.28), radius: 6, y: 3, options: .shadowOnly))
+                layer.fill(path, with: .color(.black))
+            }
+        }
+    }
+}
+
 private struct PanelSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    private let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+    private let shape = PanelGeometry.shape
 
     @ViewBuilder func body(content: Content) -> some View {
         if reduceTransparency {

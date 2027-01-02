@@ -2,7 +2,6 @@ import SwiftUI
 
 struct GallerySidebar: View {
     let model: GalleryModel
-    let settings: () -> Void
     @State private var editing: RoleGroup?
     @State private var deleting: RoleGroup?
     @State private var creating = false
@@ -18,6 +17,9 @@ struct GallerySidebar: View {
                         row(scope, name: scope.label) {
                             Image(systemName: scope.symbol).foregroundStyle(.tint)
                         }
+                    }
+                    SidebarChoice(name: "颜文字", active: model.page == .kaomoji, action: { model.page = .kaomoji }) {
+                        Image(systemName: "character.bubble").foregroundStyle(.tint)
                     }
                     HStack {
                         Button {
@@ -59,8 +61,11 @@ struct GallerySidebar: View {
             }
             .focusEffectDisabled()
             Divider().padding(.horizontal, 6).padding(.bottom, 7)
-            SidebarChoice(name: "设置", active: false, action: settings) {
+            SidebarChoice(name: "设置", active: model.page == .settings, action: { model.page = .settings }) {
                 Image(systemName: "gearshape").foregroundStyle(.tint)
+            }
+            SidebarChoice(name: "关于 MojiDeck", active: model.page == .about, action: { model.page = .about }) {
+                Image(systemName: "info.circle").foregroundStyle(.tint)
             }
         }
         .modifier(WindowSidebar(width: 212))
@@ -76,12 +81,15 @@ struct GallerySidebar: View {
     }
 
     private func row<Icon: View>(_ scope: MediaScope, name: String, @ViewBuilder icon: @escaping () -> Icon) -> some View {
-        SidebarChoice(name: name, active: model.scope == scope, count: model.index.counts[scope, default: 0],
-                      action: { model.open(scope) }, icon: icon)
+        SidebarChoice(name: name, active: model.page == .gallery && model.scope == scope, count: model.index.counts[scope, default: 0],
+                      action: {
+                          if model.scope == scope { model.page = .gallery }
+                          else { model.open(scope) }
+                      }, icon: icon)
     }
 
     private func groupRow(_ group: RoleGroup) -> some View {
-        row(.group(group.id), name: group.title) { GroupIcon(group: group) }
+        row(.group(group.id), name: group.title) { GroupIcon(group: group).foregroundStyle(.tint) }
             .contextMenu {
                 Button("编辑名称和图标…") { editing = group }
                 if group.cover != nil {
@@ -97,7 +105,7 @@ struct GallerySidebar: View {
             .dropDestination(for: String.self) { strings, _ in
                 guard let value = strings.first else { return false }
                 return model.drop(value, onGroup: group.id, copy: NSEvent.modifierFlags.contains(.option))
-            } isTargeted: { dropID = $0 ? group.id : nil }
+            } isTargeted: { dropID = $0 && model.allowsDrop ? group.id : nil }
             .help("拖动分组排序，拖入图片归组。按住 ⌥ 保留原分组。右键编辑。")
     }
 }
@@ -112,7 +120,7 @@ struct GroupIcon: View {
                 Image(decorative: image, scale: 1).resizable().scaledToFill()
                     .frame(width: 21, height: 21).clipShape(.rect(cornerRadius: 5))
             } else if group.icon.count == 1 { Text(group.icon) }
-            else { Image(systemName: group.icon).foregroundStyle(.tint) }
+            else { Image(systemName: group.icon) }
         }
         .task(id: group.cover) {
             image = nil

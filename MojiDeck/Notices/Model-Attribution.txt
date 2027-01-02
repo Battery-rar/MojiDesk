@@ -1,0 +1,28 @@
+模型与词表来源
+
+模型名称    Chinese-CLIP ViT-B/16
+上游项目    OFA-Sys Team · https://github.com/OFA-Sys/Chinese-CLIP
+论文    Chinese CLIP: Contrastive Vision-Language Pretraining in Chinese · https://arxiv.org/abs/2211.01335
+原始模型    OFA-Sys/chinese-clip-vit-base-patch16
+固定修订    36e679e65c2a2fead755ae21162091293ad37834
+来源    https://huggingface.co/OFA-Sys/chinese-clip-vit-base-patch16/tree/36e679e65c2a2fead755ae21162091293ad37834
+输入文件    pytorch_model.bin、config.json、preprocessor_config.json、vocab.txt
+权重 SHA-256    7b7b583c210c867410bc6bdb8a55fe14eec62999e0a9ea31ff222dc501f9cfbe
+
+随应用提供的资源
+
+• DeckImage.mlmodelc 是 ViT-B/16 图像编码器，输入为 224 × 224 RGB 图像。
+• DeckText.mlmodelc 是 RoBERTa-wwm-Base 文本编码器，输入为 52 个词元。两端输出 512 维向量。
+• 两个模型均由 MojiDeck 使用 Tools/export_encoders.py 从上述同一权重转换。转换时执行 PyTorch 跟踪、Core ML ML Program 导出、Float16 计算和对称 Int8 权重量化，加入图像归一化和有限的文本掩码。Xcode 将 .mlpackage 编译为 .mlmodelc。未打包原始训练权重或训练数据。
+• ChineseCLIPVocab.txt 是该修订的 vocab.txt，文件内容未修改。其 SHA-256 为 45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c。
+
+许可范围
+
+Chinese-CLIP 上游源码采用 MIT 许可，版权归 OFA-Sys Team 及所列贡献者。版权声明和许可全文见「Chinese-CLIP 源码」。该声明只说明上游代码的许可情况。
+
+模型权重、转换后模型与训练数据相关条款    待核实
+以上固定修订的模型元数据未标示独立权重许可，文件清单也未列出单独的 LICENSE 或 NOTICE。尚未确认再分发、商业使用及转换后产物的授权范围。正式发布二进制前，维护者须核实相关授权。项目和上游代码的 MIT 许可不能代替权重或训练数据的授权。
+
+词表    Google BERT · Apache License 2.0
+随包词表与 Google 的 google-bert/bert-base-chinese 的 vocab.txt 逐字节一致。该模型卡标注 Apache-2.0。完整条款见「Apache 2.0」。此归属限于所比对的词表，不扩展至 Chinese-CLIP 编码器。比对版本的文件清单中未列出单独的 NOTICE。
+https://huggingface.co/google-bert/bert-base-chinese/tree/8f23c25b06e129b6c986331a13d8d025a92cf0ea

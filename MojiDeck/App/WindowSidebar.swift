@@ -13,7 +13,13 @@ struct WindowSidebar: ViewModifier {
             .padding(.bottom, 13)
             .frame(width: width)
             .frame(maxHeight: .infinity, alignment: .top)
-            .background { material.overlay(.primary.opacity(0.035)) }
+            .background {
+                ZStack {
+                    Color(nsColor: .windowBackgroundColor)
+                    material
+                    Color.primary.opacity(0.035)
+                }
+            }
             .overlay(alignment: .trailing) {
                 Rectangle().fill(.primary.opacity(0.13)).frame(width: 1 / scale)
             }
@@ -41,7 +47,7 @@ private struct SidebarBackdrop: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .sidebar
-        view.blendingMode = .behindWindow
+        view.blendingMode = .withinWindow
         return view
     }
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}

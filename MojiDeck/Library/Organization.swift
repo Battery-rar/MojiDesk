@@ -4,6 +4,8 @@ import SQLite3
 enum MediaScope: Hashable, Sendable {
     case all, favorites, pinned, ungrouped, duplicates, trash, group(String)
 
+    var acceptsImports: Bool { self != .duplicates && self != .trash }
+
     var groupID: String? { if case .group(let id) = self { id } else { nil } }
 
     var label: String {
@@ -52,13 +54,14 @@ enum BatchEdit: Sendable {
 }
 
 enum LibraryIssue: LocalizedError {
-    case invalidName, missing, badTag, changed
+    case invalidName, missing, badTag, changed, cleanup
     var errorDescription: String? {
         switch self {
         case .invalidName: "请使用 1–40 个字符的分组名，不能与已有分组重名。"
         case .missing: "图片或分组已变化，请刷新后重试。"
         case .badTag: "请填写标签，每个标签最多 32 个字符。"
-        case .changed: "文件已变化或不再是重复副本，请重新扫描。"
+        case .changed: "文件已变化，请检查图库文件后重试。"
+        case .cleanup: "已删除图库记录，部分文件清理失败。下次启动时将重试。"
         }
     }
 }
