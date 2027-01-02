@@ -107,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.choose(openingGallery ? .images(.all) : model.tab)
             let picker = PickerPanel(model: model, persistent: persistent,
                 pickFiles: { [weak self] in self?.chooseFiles() },
-                importFiles: { [weak self] in self?.beginImport($0) ?? false },
+                importImages: { [weak self] in self?.beginImport($0, groupID: $1) ?? false },
                 showReport: { [weak self] in self?.showImportReport() }) {
                 [weak self] item, copyOnly in
                 self?.send(item, to: copyOnly ? nil : target)
@@ -172,20 +172,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func chooseFiles() {
         guard !imports.running else { return }
         closePanel()
-        if let urls = selectImages(), beginImport(urls) { togglePanel() }
+        if let urls = selectImages(), beginImport(urls.map(ImportSource.file)) { togglePanel() }
     }
 
-    private func beginImport(_ urls: [URL]) -> Bool {
+    private func beginImport(_ sources: [ImportSource], groupID: String? = nil) -> Bool {
         guard !imports.running else { return false }
-        let started = imports.start(urls, store: store) { [weak self] in
+        let destination = PickerTab.images(groupID.map(MediaScope.group) ?? .all)
+        let started = imports.start(sources: sources, store: store, groupID: groupID) { [weak self] in
             guard let self, let report = imports.report else { return }
-            if panel?.isVisible == true, model?.tab == .images(.all), model?.query.isEmpty == true {
-                model?.choose(.images(.all))
-            }
+            if panel?.isVisible == true, model?.query.isEmpty == true { refreshPicker() }
             windows.model?.reload()
             flash(report.summary, error: !report.failures.isEmpty)
         }
-        if started, panel?.isVisible == true { model?.choose(.images(.all)) }
+        if started, panel?.isVisible == true { model?.choose(destination) }
         return started
     }
 
@@ -211,17 +210,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         imports.clearReport()
     }
 
-    @objc private func manageLibrary() {
+    @objc private func manageLibrary() { showMain(.gallery) }
+    @objc private func openSettings() { showMain(.settings) }
+    @objc private func openAbout() { showMain(.about) }
+
+    private func showMain(_ page: MainPage) {
         closePanel()
-        windows.showGallery {
+        windows.show(page) {
             let gallery = GalleryModel(store: store, imports: imports)
             gallery.onChange = { [weak self] in
                 self?.indexing.wake()
                 self?.refreshPicker()
             }
-            return GalleryView(model: gallery, settings: { [weak self] in self?.openSettings() },
-                pickFiles: { [weak self] group in self?.importIntoGallery(group) },
-                importFiles: { [weak self] urls, group in self?.importInWindow(urls, group: group) ?? false },
+            return GalleryView(model: gallery, shortcut: shortcut, indexing: indexing,
+                pickFiles: { [weak self] in self?.selectImages() },
                 showReport: { [weak self] in self?.showImportReport() })
         }
     }
@@ -234,11 +236,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func importIntoGallery(_ group: String?) {
-        guard !imports.running else { return }
-        if let urls = selectImages() { _ = importInWindow(urls, group: group) }
-    }
-
     private func selectImages() -> [URL]? {
         let chooser = NSOpenPanel()
         chooser.message = "选择 GIF、PNG 或 JPG，可多选。原图会复制到本机图库。"
@@ -249,22 +246,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return chooser.runModal() == .OK ? chooser.urls : nil
     }
 
-    private func importInWindow(_ urls: [URL], group: String?) -> Bool {
-        imports.start(urls, store: store, groupID: group) { [weak self] in
-            self?.windows.model?.reload()
-            self?.refreshPicker()
-        }
-    }
-
-    @objc private func openSettings() {
-        closePanel()
-        windows.showSettings(shortcut: shortcut, indexing: indexing)
-    }
-
     private func installMainMenu() {
         let main = NSMenu()
         let app = NSMenu()
         main.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = app
+        app.addItem(withTitle: "关于 MojiDeck", action: #selector(openAbout), keyEquivalent: "").target = self
+        app.addItem(.separator())
         app.addItem(withTitle: "图库管理…", action: #selector(manageLibrary), keyEquivalent: "l").target = self
         app.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
         app.addItem(.separator())
@@ -295,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = add("打开 MojiDeck", #selector(togglePanel))
         _ = add("图库管理…", #selector(manageLibrary))
         _ = add("设置…", #selector(openSettings))
+        _ = add("关于 MojiDeck", #selector(openAbout))
         if imports.running {
             _ = add("取消导入 (\(imports.processed)/\(imports.total))", #selector(cancelImport))
         } else {

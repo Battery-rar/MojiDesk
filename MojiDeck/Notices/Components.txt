@@ -1,0 +1,17 @@
+随包组件与隐私
+
+MojiDeck · Battery-rar
+应用源码、分层应用图标和自制矢量图形、内置 Emoji 与颜文字的文本目录和搜索别名由本项目提供。项目 MIT 许可全文见「MojiDeck 源码」。
+https://github.com/Battery-rar/MojiDesk
+
+随包的第三方资源
+Chinese-CLIP 图像编码器和文本编码器，以及中文 WordPiece 词表。模型来源、摘要、转换和许可范围见「模型与词表」。未捆绑第三方运行库、其他第三方图标包、字体、表情图片或测试图库。
+
+系统提供的组件
+SwiftUI、AppKit、Foundation、Observation、ServiceManagement、Carbon、ApplicationServices、Uniform Type Identifiers、ImageIO、CryptoKit、Accelerate、Core ML 与 Vision 均由 Apple 平台提供。SF Symbols、系统字体及 Apple Color Emoji 由 macOS 在运行时渲染。系统组件按各自的系统和开发者许可使用。
+应用通过系统 SQLite3 接口存储数据，未内嵌独立 SQLite 源码或二进制副本。SQLite 项目将核心源码置于公有领域，详见 https://sqlite.org/copyright.html 。
+模型转换使用 PyTorch、Transformers、NumPy 和 coremltools。它们只在构建模型时使用，应用中不包含 Python 运行环境或这些工具的代码。
+
+本地处理
+图片导入后会复制到此 Mac。Vision 识别文字，Core ML 在本地提取图文向量。图片、OCR、向量、分组、标签和使用记录保存在用户的「资源库/Application Support/MojiDeck」内，数据库未另行加密。缩略图存于本机缓存，清理缓存不会删除原图和索引。「最近删除」仍保留原图。
+搜索和索引无需联网。只有主动打开网页链接才会交由浏览器访问。粘贴导入仅在触发粘贴时读取剪贴板，不持续监听。发送会写入系统剪贴板。开启恢复选项时，应用尝试暂存并恢复原内容，不能控制其他剪贴板管理器。自动粘贴需要辅助功能授权。

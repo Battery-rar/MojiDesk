@@ -6,6 +6,10 @@ final class GalleryModel {
     let store: LibraryStore
     let imports: ImportSession
     let playback = GIFPlayback()
+    var page: MainPage = .gallery {
+        didSet { if page != .gallery { playback.stop() } }
+    }
+    var pane: SettingsPane = .general
     var index = LibraryIndex()
     var scope: MediaScope = .all
     var query = ""
@@ -30,14 +34,46 @@ final class GalleryModel {
     var group: RoleGroup? { index.groups.first { $0.id == scope.groupID } }
     var selection: [GridEntry] { items.filter { selected.contains($0.id) } }
     var title: String { group?.title ?? scope.label }
-    var canReorder: Bool { query.isEmpty && (scope == .all || scope.groupID != nil) }
+    var allowsDrop: Bool { page == .gallery && scope.acceptsImports }
+    var canImport: Bool { allowsDrop && !imports.running }
+    var canReorder: Bool { allowsDrop && query.isEmpty && (scope == .all || scope.groupID != nil) }
 
     func open(_ target: MediaScope) {
+        page = .gallery
         scope = target
         selected.removeAll()
         query = ""
         tagText = ""
         reload()
+    }
+
+    @discardableResult
+    func importURLs(_ urls: [URL]) -> Bool {
+        guard canImport else { return false }
+        return startImport(urls.filter(\.isFileURL).map(ImportSource.file))
+    }
+
+    @discardableResult
+    func pasteImages(from board: NSPasteboard) -> Bool {
+        guard canImport else { return false }
+        do {
+            let sources = try ClipboardImages.read(board)
+            guard !sources.isEmpty else {
+                error = "剪贴板中没有可导入的图片。请复制 GIF、PNG、JPEG 文件或截图。"
+                return false
+            }
+            return startImport(sources)
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    private func startImport(_ sources: [ImportSource]) -> Bool {
+        imports.start(sources: sources, store: store, groupID: scope.groupID) { [weak self] in
+            self?.onChange?()
+            self?.reload()
+        }
     }
 
     func reload(debounce: Bool = false) {
@@ -125,6 +161,7 @@ final class GalleryModel {
     }
 
     func drop(_ value: String, onGroup destination: String, copy: Bool) -> Bool {
+        guard allowsDrop else { return false }
         if value.hasPrefix("mojideck.group:") {
             let id = String(value.dropFirst("mojideck.group:".count))
             var order = index.groups.map(\.id)

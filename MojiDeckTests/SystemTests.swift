@@ -112,8 +112,8 @@ final class SystemTests: XCTestCase {
         defer { panel.dismiss() }
         panel.orderFrontRegardless()
         XCTAssertTrue(panel.isVisible)
-        XCTAssertEqual(panel.frame.width, 440, accuracy: 1)
-        XCTAssertEqual(panel.frame.height, PickerPanel.panelHeight(visibleHeight: panel.screen?.visibleFrame.height ?? 800), accuracy: 1)
+        XCTAssertEqual(panel.surfaceFrame.width, 440, accuracy: 1)
+        XCTAssertEqual(panel.surfaceFrame.height, PickerPanel.panelHeight(visibleHeight: panel.screen?.visibleFrame.height ?? 800), accuracy: 1)
         XCTAssertEqual(PickerPanel.panelHeight(visibleHeight: 900), 582)
         XCTAssertLessThan(PickerPanel.panelHeight(visibleHeight: 510), 510)
         XCTAssertEqual(model.results.count, 128)
@@ -227,10 +227,10 @@ final class SystemTests: XCTestCase {
         panel.dismiss()
 
         let gallery = GalleryModel(store: store, imports: ImportSession())
-        let content = GalleryView(model: gallery, settings: {}, pickFiles: { _ in },
-                                  importFiles: { _,_ in false }, showReport: {})
+        let content = GalleryView(model: gallery, shortcut: GlobalShortcut {}, indexing: IndexController(store: store),
+                                  pickFiles: { nil }, showReport: {})
         let window = AppWindows.makeWindow(content, title: "图库管理",
-            size: NSSize(width: 1080, height: 720), resizable: true)
+            size: NSSize(width: 1080, height: 720))
         defer { window.close() }
         window.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(350))
@@ -257,6 +257,14 @@ final class SystemTests: XCTestCase {
         XCTAssertNil(top.item)
         gallery.select(top.id, flags: [])
         gallery.select(bottom.id, flags: .shift)
+        XCTAssertEqual(gallery.selected.count, 320)
+        let offset = scroll.contentView.bounds.origin.y
+        gallery.page = .settings
+        try await Task.sleep(for: .milliseconds(150))
+        gallery.page = .gallery
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(scroll.contentView.bounds.origin.y, offset, accuracy: 1)
+        XCTAssertNotNil(bottom.item)
         XCTAssertEqual(gallery.selected.count, 320)
         gallery.selected = []
         gallery.open(.ungrouped)
@@ -321,11 +329,14 @@ final class SystemTests: XCTestCase {
         try await f.store.edit(ids, .favorite(true))
         try await f.store.edit(ids, .tags(["开心","周末"], remove: false))
         let model = GalleryModel(store: f.store, imports: ImportSession())
-        let content = GalleryView(model: model, settings: {}, pickFiles: { _ in },
-                                  importFiles: { _,_ in false }, showReport: {})
-        let gallery = AppWindows.makeWindow(content, title: "图库管理",
-            size: NSSize(width: 1080, height: 720), resizable: true)
-        defer { gallery.close() }
+        let windows = AppWindows(autosaveName: nil)
+        let content = GalleryView(model: model, shortcut: GlobalShortcut {}, indexing: IndexController(store: f.store),
+                                  pickFiles: { nil }, showReport: {})
+        windows.show(.gallery) { content }
+        let gallery = try XCTUnwrap(windows.window)
+        defer { windows.window?.close() }
+        XCTAssertTrue(gallery.isOpaque)
+        XCTAssertEqual(gallery.backgroundColor, .windowBackgroundColor)
         XCTAssertTrue(gallery.styleMask.contains(.fullSizeContentView))
         XCTAssertTrue(gallery.titlebarAppearsTransparent)
         XCTAssertEqual(gallery.titleVisibility, .hidden)
@@ -335,15 +346,34 @@ final class SystemTests: XCTestCase {
         model.selected = ids
         try await Task.sleep(for: .milliseconds(250))
         try attachPanel(gallery, name: "Gallery")
-        let settings = AppWindows.makeWindow(SettingsView(shortcut: GlobalShortcut {}, indexing: IndexController(store: f.store)),
-            title: "设置", size: SettingsView.windowSize, resizable: false)
-        defer { settings.close() }
-        XCTAssertTrue(settings.styleMask.contains(.fullSizeContentView))
-        XCTAssertTrue(settings.titlebarAppearsTransparent)
-        settings.orderFrontRegardless()
+        model.query = "周末"
         try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(settings.isVisible)
-        try attachPanel(settings, name: "Settings")
+        model.selected = ids
+        model.tagText = "未提交"
+        windows.show(.settings) { XCTFail("Should reuse one window"); return content }
+        XCTAssertTrue(windows.window === gallery)
+        XCTAssertTrue(windows.model === model)
+        try await Task.sleep(for: .milliseconds(200))
+        try attachPanel(gallery, name: "Settings")
+        model.pane = .paste
+        windows.show(.about) { XCTFail("Should reuse one window"); return content }
+        gallery.appearance = NSAppearance(named: .aqua)
+        try await Task.sleep(for: .milliseconds(250))
+        try attachPanel(gallery, name: "About")
+        gallery.appearance = NSAppearance(named: .darkAqua)
+        try await Task.sleep(for: .milliseconds(250))
+        try attachPanel(gallery, name: "AboutDark")
+        windows.show(.gallery) { XCTFail("Should reuse one window"); return content }
+        XCTAssertEqual(model.query, "周末")
+        XCTAssertEqual(model.selected, ids)
+        XCTAssertEqual(model.tagText, "未提交")
+        XCTAssertEqual(model.pane, .paste)
+        gallery.close()
+        XCTAssertNil(windows.window)
+        XCTAssertNil(windows.model)
+        windows.show(.about) { content }
+        XCTAssertTrue(windows.window !== gallery)
+        XCTAssertEqual(windows.model?.page, .about)
     }
 
     func testIndexSettingsWindow() async throws {
@@ -352,15 +382,73 @@ final class SystemTests: XCTestCase {
         let indexing = IndexController(store: fixture.store)
         await indexing.setPaused(true)
         await indexing.waitUntilIdle()
-        let view = SettingsView(pane: .search, shortcut: GlobalShortcut {}, indexing: indexing)
-        let settings = AppWindows.makeWindow(view, title: "设置", size: SettingsView.windowSize, resizable: false)
+        let model = GalleryModel(store: fixture.store, imports: ImportSession())
+        model.page = .settings
+        model.pane = .search
+        let view = GalleryView(model: model, shortcut: GlobalShortcut {}, indexing: indexing,
+                               pickFiles: { nil }, showReport: {})
+        let size = NSSize(width: 900, height: 580)
+        let settings = AppWindows.makeWindow(view, title: "设置", size: size)
         defer { settings.close() }
         settings.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertTrue(indexing.progress.paused)
         XCTAssertEqual(indexing.progress.pending, 1)
-        XCTAssertEqual(settings.contentView?.bounds.size, SettingsView.windowSize)
+        XCTAssertEqual(settings.contentView?.bounds.size, size)
         try attachPanel(settings, name: "IndexSettings")
+    }
+
+    func testKaomojiDraftAndPanelEdges() async throws {
+        let f = try MediaFixture(self)
+        let model = PickerModel(library: try await f.store.load(), store: f.store)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let panel = PickerPanel(model: model, persistent: true, submit: { _, _ in XCTFail("Editor sent a message") },
+                                openSettings: {})
+        defer { panel.dismiss() }
+        board.setString("(*ˊᵕˋ*)ﾉ\n(๑•᎑•๑)", forType: .string)
+        XCTAssertFalse(panel.pasteKaomoji(from: board))
+        model.activate(.kaomoji)
+        panel.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(panel.pasteKaomoji(from: board))
+        XCTAssertEqual(model.draft, "(*ˊᵕˋ*)ﾉ\n(๑•᎑•๑)")
+        XCTAssertEqual(model.results.count, 24)
+        try await Task.sleep(for: .milliseconds(200))
+        try attachPanel(panel, name: "Draft")
+        let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
+        XCTAssertFalse(editor.isFieldEditor)
+        editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+        func sendReturn(_ modifiers: NSEvent.ModifierFlags) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: modifiers, timestamp: 0, windowNumber: panel.windowNumber,
+                context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false,
+                keyCode: UInt16(kVK_Return)))
+            panel.sendEvent(event)
+        }
+        try sendReturn([])
+        try await Task.sleep(for: .milliseconds(70))
+        XCTAssertTrue(model.draft.hasSuffix("\n"))
+        try sendReturn(.command)
+        for _ in 0..<100 where !model.draft.isEmpty { try await Task.sleep(for: .milliseconds(15)) }
+        XCTAssertTrue(model.draft.isEmpty)
+        XCTAssertEqual(model.results.count, 26)
+        XCTAssertEqual(model.selection?.text, "(*ˊᵕˋ*)ﾉ")
+        XCTAssertFalse(panel.hasShadow)
+        XCTAssertFalse(panel.isOpaque)
+        XCTAssertEqual(panel.backgroundColor, .clear)
+        for style in [NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastAqua] {
+            panel.appearance = NSAppearance(named: style)
+            try await Task.sleep(for: .milliseconds(200))
+            let view = try XCTUnwrap(panel.contentView)
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let w = bitmap.pixelsWide - 1, h = bitmap.pixelsHigh - 1
+            for (x,y) in [(0,0), (0,h), (w,0), (w,h), (w/2,0), (w/2,h), (0,h/2), (w,h/2)] {
+                XCTAssertLessThan(try XCTUnwrap(bitmap.colorAt(x: x, y: y)).alphaComponent, 0.02)
+            }
+            try attachPanel(panel, name: "Panel-" + style.rawValue)
+        }
     }
 
     private func attachPanel(_ panel: NSWindow, name: String) throws {

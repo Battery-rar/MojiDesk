@@ -2,39 +2,41 @@ import SwiftUI
 
 struct GalleryView: View {
     @Bindable var model: GalleryModel
-    let settings: () -> Void
-    let pickFiles: (String?) -> Void
-    let importFiles: ([URL], String?) -> Bool
+    let shortcut: GlobalShortcut
+    let indexing: IndexController
+    let pickFiles: () -> [URL]?
     let showReport: () -> Void
     @State private var dropActive = false
     @State private var tileSize: Double = 118
 
     var body: some View {
         HStack(spacing: 0) {
-            GallerySidebar(model: model, settings: settings)
-            VStack(spacing: 14) {
-                header
-                if model.imports.running || model.imports.report != nil { importStatus }
-                if model.scope == .duplicates { DuplicatePanel(model: model) }
-                thumbnails.disabled(model.loading)
-                if !model.selected.isEmpty { SelectionBar(model: model) }
-                status
-            }
-                .padding(.horizontal, 30)
-                .padding(.top, 49)
-                .padding(.bottom, 18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor))
-                .overlay {
-                    if dropActive { RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, lineWidth: 3) }
+            GallerySidebar(model: model)
+            ZStack {
+                // Keep the live scroll view mounted, including its lazy batches and selection.
+                gallery
+                    .opacity(model.page == .gallery ? 1 : 0)
+                    .disabled(model.page != .gallery)
+                    .allowsHitTesting(model.page == .gallery)
+                    .accessibilityHidden(model.page != .gallery)
+                switch model.page {
+                case .gallery: EmptyView()
+                case .settings: SettingsView(pane: $model.pane, shortcut: shortcut, indexing: indexing)
+                case .about: AboutView()
                 }
-                .dropDestination(for: URL.self) { urls, _ in
-                    importFiles(urls.filter(\.isFileURL), model.scope.groupID)
-                } isTargeted: { dropActive = $0 }
+            }
         }
+        .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 900, minHeight: 580)
         .ignoresSafeArea(.container, edges: .top)
         .onAppear { model.reload() }
+        .onChange(of: model.page) {
+            dropActive = false
+            if let window = NSApp.keyWindow as? LibraryWindow, window.gallery === model {
+                window.makeFirstResponder(nil)
+                window.title = model.page.rawValue
+            }
+        }
         .onDisappear { model.close() }
         .onChange(of: model.query) {
             model.selected.removeAll()
@@ -44,6 +46,42 @@ struct GalleryView: View {
               set: { if !$0 { model.error = nil } })) {
             Button("好") { model.error = nil }
         } message: { Text(model.error ?? "") }
+    }
+
+    private var gallery: some View {
+        VStack(spacing: 14) {
+            header
+            if model.imports.running || model.imports.report != nil { importStatus }
+            if model.scope == .duplicates { DuplicatePanel(model: model) }
+            dropArea
+            if !model.selected.isEmpty { SelectionBar(model: model) }
+            status
+        }
+        .padding(.horizontal, 30)
+        .padding(.top, 49)
+        .padding(.bottom, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if dropActive && model.canImport {
+                RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, lineWidth: 3).allowsHitTesting(false)
+            }
+        }
+    }
+
+    @ViewBuilder private var dropArea: some View {
+        if !model.scope.acceptsImports {
+            thumbnails.disabled(model.loading)
+        } else {
+            thumbnails.disabled(model.loading)
+                .dropDestination(for: URL.self) { urls, _ in
+                    model.importURLs(urls)
+                } isTargeted: { dropActive = $0 && model.canImport }
+        }
+    }
+
+    private func chooseFiles() {
+        guard model.canImport, let urls = pickFiles() else { return }
+        model.importURLs(urls)
     }
 
     private var header: some View {
@@ -60,10 +98,17 @@ struct GalleryView: View {
                 }
             }.padding(.horizontal, 12).frame(width: 236, height: 32)
                 .background(.primary.opacity(0.055), in: .capsule)
-            Button("导入图片", systemImage: "plus") { pickFiles(model.scope.groupID) }
-                .modifier(ImportButtonStyle()).controlSize(.large)
-                .disabled(model.imports.running)
-                .keyboardShortcut("i")
+            if model.scope.acceptsImports {
+                Button("从剪贴板导入", systemImage: "clipboard", action: { model.pasteImages(from: .general) })
+                    .labelStyle(.iconOnly).controlSize(.large)
+                    .help("从剪贴板导入图片（⌥⌘V）")
+                    .keyboardShortcut("v", modifiers: [.option, .command])
+                    .disabled(!model.canImport)
+                Button("导入图片", systemImage: "plus", action: chooseFiles)
+                    .modifier(ImportButtonStyle()).controlSize(.large)
+                    .disabled(!model.canImport)
+                    .keyboardShortcut("i")
+            }
         }
     }
 
@@ -105,7 +150,7 @@ struct GalleryView: View {
                     } description: {
                         Text("支持 GIF、PNG 和 JPEG，可一次选择多张。")
                     } actions: {
-                        Button("选择图片…") { pickFiles(model.scope.groupID) }.disabled(model.imports.running)
+                        Button("选择图片…", action: chooseFiles).disabled(!model.canImport)
                     }
                 } else {
                     ContentUnavailableView(model.scope == .duplicates ? "没有重复导入记录" : "这里还没有图片",

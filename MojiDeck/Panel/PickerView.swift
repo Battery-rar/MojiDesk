@@ -12,13 +12,15 @@ struct PickerView: View {
     let showReport: () -> Void
     @State private var targeted = false
 
-    @FocusState private var searching: Bool
+    private enum Field { case search, draft }
+    @FocusState private var field: Field?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 12) {
             searchBar
-            PickerTabs(model: model) { searching = true }
+            PickerTabs(model: model) { field = .search }
+            if model.showsEditor { kaomojiEditor }
             grid
             Divider()
             footer
@@ -29,14 +31,55 @@ struct PickerView: View {
         .modifier(PanelSurface())
         .overlay {
             if targeted {
-                RoundedRectangle(cornerRadius: 24).strokeBorder(.tint, lineWidth: 3)
+                PanelGeometry.shape.strokeBorder(.tint, lineWidth: 3)
                     .allowsHitTesting(false)
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
             importFiles(urls)
         } isTargeted: { targeted = $0 }
-        .onAppear { searching = true }
+        .clipShape(PanelGeometry.shape)
+        .padding(PanelGeometry.shadowInset)
+        .background { PanelShadow().allowsHitTesting(false) }
+        .onAppear { field = .search }
+        .onChange(of: model.tab) { field = .search }
+        .onChange(of: model.draft) { old, new in
+            if model.showsEditor && old.isEmpty && !new.isEmpty { field = .draft }
+        }
+        .onChange(of: model.savingDraft) {
+            if !model.savingDraft && model.draft.isEmpty { field = .search }
+        }
+    }
+
+    private var kaomojiEditor: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                TextEditor(text: $model.draft)
+                    .focused($field, equals: .draft)
+                    .font(.system(size: 14))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 44)
+                    .padding(6)
+                    .background(.primary.opacity(0.06), in: .rect(cornerRadius: 10))
+                    .overlay(alignment: .topLeading) {
+                        if model.draft.isEmpty {
+                            Text("输入或粘贴颜文字，每行一条")
+                                .foregroundStyle(.secondary).padding(.top, 8).padding(.leading, 11)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .accessibilityLabel("批量导入颜文字，每行一条")
+                    .disabled(model.savingDraft)
+                Button("导入") { Task { await model.saveDraft() } }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(model.savingDraft || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("保存到颜文字（⌘↩）")
+            }
+            if let message = model.draftMessage {
+                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
     }
 
     private var searchBar: some View {
@@ -47,12 +90,12 @@ struct PickerView: View {
             TextField("搜索表情、角色、图中文字或画面", text: $model.query)
                 .font(.system(size: 16))
                 .textFieldStyle(.plain)
-                .focused($searching)
+                .focused($field, equals: .search)
                 .accessibilityLabel("搜索所有分类")
             if !model.query.isEmpty {
                 Button("清空搜索", systemImage: "xmark.circle.fill") {
                     model.query = ""
-                    searching = true
+                    field = .search
                 }
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.secondary)
@@ -141,8 +184,8 @@ struct PickerView: View {
                     Button("关闭报告", systemImage: "xmark") { model.imports.clearReport() }
                         .labelStyle(.iconOnly).foregroundStyle(Color.primary.opacity(0.7))
                 } else {
-                    Text("⇥ 分类")
-                    Text("↩ 发送")
+                    Text(field == .draft ? "↩ 换行" : "⇥ 分类")
+                    Text(field == .draft ? "⌘↩ 导入" : "↩ 发送")
                     Text("esc 关闭")
                 }
             }
@@ -204,9 +247,30 @@ private struct ExpressionButton: View {
     }
 }
 
+enum PanelGeometry {
+    static let shadowInset: CGFloat = 20
+    static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+}
+
+// Only the region outside the glass receives shadow. The transparent window edge stays clear.
+private struct PanelShadow: View {
+    var body: some View {
+        Canvas { context, size in
+            let inset = PanelGeometry.shadowInset
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+            let path = PanelGeometry.shape.path(in: rect)
+            context.clip(to: path, options: .inverse)
+            context.drawLayer { layer in
+                layer.addFilter(.shadow(color: .black.opacity(0.28), radius: 6, y: 3, options: .shadowOnly))
+                layer.fill(path, with: .color(.black))
+            }
+        }
+    }
+}
+
 private struct PanelSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    private let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+    private let shape = PanelGeometry.shape
 
     @ViewBuilder func body(content: Content) -> some View {
         if reduceTransparency {

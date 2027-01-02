@@ -4,6 +4,8 @@ import SQLite3
 enum MediaScope: Hashable, Sendable {
     case all, favorites, pinned, ungrouped, duplicates, trash, group(String)
 
+    var acceptsImports: Bool { self != .duplicates && self != .trash }
+
     var groupID: String? { if case .group(let id) = self { id } else { nil } }
 
     var label: String {

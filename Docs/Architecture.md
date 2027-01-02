@@ -73,6 +73,14 @@
 - 设置和导入按钮位于快速面板底部。图片发送方式移到「粘贴与权限」，全局偏好 imageSendMode 默认自动。图片原始数据、文件和 PNG 降级策略保持不变。
 - [应用图标](../MojiDeck/AppIcon.icon) 使用 [Icon Composer](https://developer.apple.com/icon-composer/) 格式，分为卡片、贴纸、笑脸和星光四层。构建时由 Xcode 生成 Assets.car 与 AppIcon.icns。
 
+### v0.4.2 · 单窗口和导入
+
+- AppWindows 只持有一个 LibraryWindow。图库、设置、关于通过 MainPage 切换，图库网格保留原滚动视图，隐藏时停用输入和辅助功能访问。主窗口使用不透明系统背景，旧系统侧栏采样窗口内部。
+- 快速面板继续使用非激活 NSPanel。玻璃、边缘裁剪、拖入高亮和外部阴影共用同一连续圆角路径。定位以实际可见区域为准，阴影区域不扩大表情网格。
+- 图片文件引用和剪贴板字节共用 ImportSession。原始 GIF、PNG、JPEG 保留原格式，TIFF 转换为 PNG。临时文件在成功、失败或取消后清理。重复文件、最近删除和非图库页面不会接受图片导入。
+- 颜文字草稿只在用户确认后写入 SQLite。按换行拆分，保留内部空格，批次内及已有文本去重。新条目使用现有 kaomoji 分组及稳定文本 ID，按批次置于该分组前方，无需数据库迁移。
+- 关于页直接读取包内的许可、组件清单和模型说明。依赖变动时检查 [组件清单](../MojiDeck/Notices/Components.txt)、[模型说明](../MojiDeck/Notices/Model-Attribution.txt) 和 ImportAndNoticeTests，并核对 MojiDeck-LICENSE.txt 与仓库 LICENSE。
+
 ## Phase 5 · 自定义快捷键、可选接管与发布验证
 
 1. 设置页加入任意组合录制、冲突提示与恢复默认。普通全局热键独立工作。接管 ⌃⌘Space 默认关闭，不改写系统快捷键偏好。

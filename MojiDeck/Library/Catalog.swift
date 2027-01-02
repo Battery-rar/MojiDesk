@@ -39,7 +39,9 @@ struct DeckItem: Identifiable, Equatable, Sendable {
     var pinned = false
     var tags: [String] = []
     var duplicateCount = 0
-    // Built-in text is immutable. Neither the localized name nor its position is an identifier.
+    var isCustomKaomoji: Bool { deck == .kaomoji && Catalog.moodByText[text] == nil }
+
+    // Text entries use their exact content as their stable identifier.
     var id: String { media?.id ?? ("builtin:" + text) }
     var name: String { media != nil ? text : String(aliases.prefix { $0 != " " }) }
 }

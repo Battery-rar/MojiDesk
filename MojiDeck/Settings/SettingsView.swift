@@ -75,8 +75,7 @@ enum SettingsPane: String, CaseIterable {
 }
 
 struct SettingsView: View {
-    static let windowSize = NSSize(width: 756, height: 454)
-    @State var pane: SettingsPane = .general
+    @Binding var pane: SettingsPane
     let shortcut: GlobalShortcut
     let indexing: IndexController
     @State private var model = SettingsModel()
@@ -87,43 +86,29 @@ struct SettingsView: View {
     @State private var cleared = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("设置").font(.system(size: 29, weight: .bold))
+                .padding(.leading, 31).padding(.top, 49)
+            Picker("设置分类", selection: $pane) {
                 ForEach(SettingsPane.allCases, id: \.self) { option in
-                    SidebarChoice(name: option.rawValue, active: pane == option, action: { pane = option }) {
-                        Image(systemName: option.icon).foregroundStyle(.tint)
-                    }
+                    Label(option.rawValue, systemImage: option.icon).tag(option)
                 }
-                Spacer()
-                HStack(spacing: 8) {
-                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 36, height: 36)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("MojiDeck").font(.headline)
-                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(.leading, 9).padding(.bottom, 4)
             }
-            .modifier(WindowSidebar(width: 196))
-            VStack(alignment: .leading, spacing: 0) {
-                Text(pane.rawValue).font(.system(size: 29, weight: .bold))
-                    .padding(.leading, 31).padding(.top, 49)
-                Form {
-                    switch pane {
-                    case .general: general
-                    case .paste: paste
-                    case .search: IndexSettings(indexing: indexing)
-                    case .storage: storage
-                    }
+            .labelsHidden().pickerStyle(.segmented).controlSize(.large)
+            .padding(.horizontal, 31).padding(.top, 20)
+            Form {
+                switch pane {
+                case .general: general
+                case .paste: paste
+                case .search: IndexSettings(indexing: indexing)
+                case .storage: storage
                 }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, 11)
             }
-            .background(Color(nsColor: .windowBackgroundColor))
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 11)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ignoresSafeArea(.container, edges: .top)
         .task(id: pane) { await model.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await model.refresh() }

@@ -8,8 +8,13 @@ final class PickerPanel: NSPanel {
     override var canBecomeMain: Bool { false }
     private let model: PickerModel
     private let submit: (DeckItem, Bool) -> Void
+    private let importImages: ([ImportSource], String?) -> Bool
     private var outsideClick: Any?
     private var pendingSubmit: Task<Void, Never>?
+
+    var surfaceFrame: NSRect {
+        frame.insetBy(dx: PanelGeometry.shadowInset, dy: PanelGeometry.shadowInset)
+    }
 
     static func panelHeight(visibleHeight: CGFloat) -> CGFloat {
         min(582, max(260, visibleHeight - 32))
@@ -17,11 +22,12 @@ final class PickerPanel: NSPanel {
     var onDismiss: (() -> Void)?
 
     init(model: PickerModel, persistent: Bool,
-         pickFiles: @escaping () -> Void = {}, importFiles: @escaping ([URL]) -> Bool = { _ in false },
+         pickFiles: @escaping () -> Void = {}, importImages: @escaping ([ImportSource], String?) -> Bool = { _, _ in false },
          showReport: @escaping () -> Void = {},
          submit: @escaping (DeckItem, Bool) -> Void, openSettings: @escaping () -> Void) {
         self.model = model
         self.submit = submit
+        self.importImages = importImages
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
@@ -32,20 +38,30 @@ final class PickerPanel: NSPanel {
         hidesOnDeactivate = false
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // Draw a single shape-matched shadow instead of deriving a second outline from the window.
+        hasShadow = false
         animationBehavior = .utilityWindow
         title = "MojiDeck"
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let height = Self.panelHeight(visibleHeight: screen?.visibleFrame.height ?? 800)
         let host = NSHostingView(rootView: PickerView(model: model, persistent: persistent, height: height, send: submit, openSettings: openSettings,
-            pickFiles: pickFiles, importFiles: importFiles, showReport: showReport))
+            pickFiles: pickFiles, importFiles: { urls in
+                importImages(urls.map(ImportSource.file), model.group(for: model.tab)?.id)
+            }, showReport: showReport))
+        host.wantsLayer = true
+        host.layer?.isOpaque = false
+        host.layer?.backgroundColor = NSColor.clear.cgColor
         contentView = host
         setContentSize(host.fittingSize)
     }
 
     func present(at point: NSPoint) {
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main {
-            setFrameOrigin(Self.origin(at: point, size: frame.size, visible: screen.visibleFrame))
+            let origin = Self.origin(at: point, size: surfaceFrame.size, visible: screen.visibleFrame)
+            let inset = PanelGeometry.shadowInset
+            let scale = screen.backingScaleFactor
+            setFrameOrigin(NSPoint(x: (origin.x * scale).rounded() / scale - inset,
+                                   y: (origin.y * scale).rounded() / scale - inset))
         }
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
             [weak self] _ in self?.dismiss()
@@ -78,7 +94,51 @@ final class PickerPanel: NSPanel {
         if isVisible { dismiss() }
     }
 
+    @discardableResult
+    func pasteKaomoji(from board: NSPasteboard) -> Bool {
+        guard model.showsEditor, !model.savingDraft,
+              let text = board.string(forType: .string), !text.isEmpty else { return false }
+        guard model.draft.utf8.count + text.utf8.count <= 256 * 1024 else {
+            model.draftMessage = "剪贴板文字过长，请分批导入。"
+            return true
+        }
+        if !model.draft.isEmpty && model.draft.last?.isNewline != true { model.draft.append("\n") }
+        model.draft.append(text)
+        return true
+    }
+
+    @discardableResult
+    func pasteImages(from board: NSPasteboard) -> Bool {
+        guard case .images(let scope) = model.tab, scope.acceptsImports, model.query.isEmpty,
+              !model.imports.running else { return false }
+        do {
+            let sources = try ClipboardImages.read(board)
+            return !sources.isEmpty && importImages(sources, scope.groupID)
+        } catch {
+            model.imports.reportPasteError(error)
+            return true
+        }
+    }
+
+    private var editingDraft: Bool {
+        model.showsEditor && (firstResponder as? NSTextView)?.isFieldEditor == false
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, !editingDraft, event.charactersIgnoringModifiers?.lowercased() == "v",
+           event.modifierFlags.intersection([.shift, .option, .control, .command]) == [.command],
+           (firstResponder as? NSTextInputClient)?.hasMarkedText() != true {
+            if pasteKaomoji(from: .general) || pasteImages(from: .general) { return true }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func sendEvent(_ event: NSEvent) {
+        if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
+           !surfaceFrame.contains(convertPoint(toScreen: event.locationInWindow)) {
+            dismiss()
+            return
+        }
         if event.type == .keyDown, handleKey(event) { return }
         super.sendEvent(event)
     }
@@ -88,6 +148,14 @@ final class PickerPanel: NSPanel {
         if let editor = firstResponder as? NSTextInputClient, editor.hasMarkedText() { return false }
         let flags = event.modifierFlags.intersection([.shift, .option, .control, .command])
         let key = Int(event.keyCode)
+        if flags == [.command], key == kVK_ANSI_V, !editingDraft {
+            return pasteKaomoji(from: .general) || pasteImages(from: .general)
+        }
+        if model.showsEditor, flags == [.command], key == kVK_Return || key == kVK_ANSI_KeypadEnter {
+            if !event.isARepeat { Task { await model.saveDraft() } }
+            return true
+        }
+        if editingDraft, key != kVK_Escape, key != kVK_Tab { return false }
         if flags == [.option], model.query.isEmpty, !model.tab.parent.children.isEmpty {
             if key == kVK_RightArrow {
                 if model.expanded == nil { model.activate(model.tab.parent) }

@@ -40,7 +40,7 @@ struct PickerTabs: View {
                     } else {
                         Menu(tab.label, systemImage: tab.icon) {
                             menuItem(tab, title: "全部" + tab.label)
-                            ForEach(tab.children) { menuItem($0) }
+                            ForEach(model.children(of: tab)) { menuItem($0) }
                         }
                     }
                 }
@@ -68,16 +68,18 @@ struct PickerTabs: View {
             button(tab)
         } else {
             let open = openTab == tab
+            let children = model.children(of: tab)
+            let width: CGFloat = children.count > 4 ? 51 : 63
             HStack(spacing: 0) {
                 button(tab)
                 HStack(spacing: 0) {
                     Divider().frame(height: 14).padding(.horizontal, 3)
-                    ForEach(tab.children) { child in
-                        button(child).frame(width: 63)
+                    ForEach(children) { child in
+                        button(child, compact: children.count > 4).frame(width: width)
                     }
                 }
                 .fixedSize()
-                .frame(width: open ? CGFloat(tab.children.count * 63 + 9) : 0, alignment: .leading)
+                .frame(width: open ? CGFloat(children.count) * width + 9 : 0, alignment: .leading)
                 .opacity(open ? 1 : 0)
                 .clipped()
                 .allowsHitTesting(open)
@@ -87,7 +89,7 @@ struct PickerTabs: View {
         }
     }
 
-    private func button(_ tab: PickerTab) -> some View {
+    private func button(_ tab: PickerTab, compact: Bool = false) -> some View {
         let active = model.tab == tab && model.query.isEmpty
         let group = model.group(for: tab)
         let title = group?.title ?? tab.label
@@ -99,7 +101,7 @@ struct PickerTabs: View {
             HStack(spacing: 4) {
                 if let group {
                     GroupIcon(group: group).tint(active ? .white : .accentColor).frame(width: 21, height: 21)
-                } else {
+                } else if !compact {
                     Image(systemName: tab.icon)
                         .symbolVariant(tab == .images(.pinned) ? .fill : .none)
                 }
@@ -111,8 +113,8 @@ struct PickerTabs: View {
                 }
             }
             .font(.system(size: child ? 12 : 13, weight: .medium))
-            .frame(maxWidth: child ? 50 : 132)
-            .padding(.horizontal, child ? 6 : 9)
+            .frame(maxWidth: compact ? 43 : (child ? 50 : 132))
+            .padding(.horizontal, child ? 3 : 9)
             .frame(height: 31)
             .foregroundStyle(active ? Color.white : Color.primary.opacity(0.82))
             .background {

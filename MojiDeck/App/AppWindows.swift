@@ -1,70 +1,98 @@
 import SwiftUI
 
+enum MainPage: String {
+    case gallery = "图库管理"
+    case settings = "设置"
+    case about = "关于 MojiDeck"
+}
+
+// Text fields handle paste: before the window in the responder chain.
+@MainActor
+final class LibraryWindow: NSWindow {
+    weak var gallery: GalleryModel?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command],
+           event.charactersIgnoringModifiers?.lowercased() == "v", gallery?.canImport == true,
+           attachedSheet == nil {
+            if let editor = firstResponder as? NSTextView, editor.hasMarkedText() ||
+                NSPasteboard.general.types?.contains(.string) == true {
+                return super.performKeyEquivalent(with: event)
+            }
+            gallery?.pasteImages(from: .general)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    @objc func paste(_ sender: Any?) {
+        guard firstResponder as? NSTextView == nil else { return }
+        gallery?.pasteImages(from: .general)
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)) { return gallery?.canImport == true }
+        return super.validateUserInterfaceItem(item)
+    }
+}
+
 @MainActor
 final class AppWindows: NSObject, NSWindowDelegate {
-    private var gallery: NSWindow?
-    private var settings: NSWindow?
+    private let autosaveName: String?
+    init(autosaveName: String? = "MojiDeckGallery") {
+        self.autosaveName = autosaveName
+        super.init()
+    }
+
+    private(set) var window: LibraryWindow?
     private(set) var model: GalleryModel?
 
-    func showGallery(_ make: () -> GalleryView) {
-        if gallery == nil {
+    func show(_ page: MainPage, make: () -> GalleryView) {
+        if window == nil {
             let content = make()
             model = content.model
-            let window = Self.makeWindow(content, title: "MojiDeck · 图库管理",
-                                         size: NSSize(width: 1100, height: 720), resizable: true)
+            content.model.page = page
+            let window = Self.makeWindow(content, title: page.rawValue, size: NSSize(width: 1100, height: 720))
             window.delegate = self
-            window.setFrameAutosaveName("MojiDeckGallery")
-            gallery = window
+            window.gallery = model
+            if let autosaveName { window.setFrameAutosaveName(autosaveName) }
+            self.window = window
         }
-        present(gallery)
+        guard let window else { return }
+        model?.page = page
+        window.title = page.rawValue
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
     }
 
-    func showSettings(shortcut: GlobalShortcut, indexing: IndexController) {
-        if settings == nil {
-            let window = Self.makeWindow(SettingsView(shortcut: shortcut, indexing: indexing), title: "MojiDeck · 设置",
-                                         size: SettingsView.windowSize, resizable: false)
-            window.delegate = self
-            settings = window
-        }
-        present(settings)
-    }
-
-    static func makeWindow<Content: View>(_ view: Content, title: String, size: NSSize, resizable: Bool) -> NSWindow {
+    static func makeWindow<Content: View>(_ view: Content, title: String, size: NSSize) -> LibraryWindow {
         let host = NSHostingController(rootView: view)
         host.sizingOptions = []
-        let window = NSWindow(contentViewController: host)
+        let window = LibraryWindow(contentViewController: host)
         window.isReleasedWhenClosed = false
         window.title = title
-        window.styleMask = resizable ? [.titled, .closable, .miniaturizable, .resizable] : [.titled, .closable]
-        window.styleMask.insert(.fullSizeContentView)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.toolbarStyle = .unified
         window.toolbar = NSToolbar()
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        window.isOpaque = true
+        window.backgroundColor = .windowBackgroundColor
         window.setContentSize(size)
-        if resizable { window.contentMinSize = NSSize(width: 900, height: 580) }
+        window.contentMinSize = NSSize(width: 900, height: 580)
         window.center()
         return window
     }
 
-    private func present(_ window: NSWindow?) {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
-        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
-        window?.makeKeyAndOrderFront(nil)
-    }
-
     func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow else { return }
-        if window === gallery {
-            model?.close()
-            model = nil
-            gallery = nil
-        }
-        if window === settings { settings = nil }
-        if gallery == nil && settings == nil { NSApp.setActivationPolicy(.accessory) }
+        guard let closing = notification.object as? NSWindow, closing === window else { return }
+        model?.close()
+        model = nil
+        window = nil
+        NSApp.setActivationPolicy(.accessory)
     }
 }
