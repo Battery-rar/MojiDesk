@@ -6,7 +6,6 @@ struct KaomojiLibrary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("颜文字").font(.system(size: 29, weight: .bold))
                 Spacer()
                 Button("粘贴", systemImage: "clipboard") { model.paste(from: .general) }
                     .disabled(model.savingDraft)
@@ -39,7 +38,10 @@ struct KaomojiLibrary: View {
                 }
             }
         }
-        .padding(.horizontal, 30).padding(.top, 49).padding(.bottom, 18)
+        .padding(.leading, LiquidLayout.contentLeading)
+        .padding(.trailing, LiquidLayout.contentTrailing)
+        .padding(.top, LiquidLayout.contentTop)
+        .padding(.bottom, LiquidLayout.contentBottom)
         .task { await model.loadKaomoji() }
     }
 

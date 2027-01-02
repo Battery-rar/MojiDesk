@@ -5,28 +5,86 @@ import XCTest
 
 @MainActor
 final class OutputTests: XCTestCase {
-    func testForceGIFOnlyAdvertisesGIFAndKeepsOriginalAnimation() async throws {
+    func testForceGIFPublishesAnimatedGIFDataAndStableFileURL() async throws {
         let f = try MediaFixture(self)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let service = PasteService(board: board)
         let type = NSPasteboard.PasteboardType(MediaKind.gif.type.identifier)
+        let clipboard = f.folder.appendingPathComponent("clipboard", isDirectory: true)
         for kind in MediaKind.allCases {
             let file = try await f.imported(kind)
             let original = try Data(contentsOf: file.url)
             for mode in SendMode.allCases {
-                let payload = try await MediaPayload.prepare(file, mode: mode, forceGIF: true)
-                XCTAssertEqual(service.send(payload, target: nil, restore: false), .copied)
-                XCTAssertEqual(board.pasteboardItems?.first?.types, [type])
-                let data = try XCTUnwrap(board.data(forType: type))
-                let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
-                XCTAssertEqual(CGImageSourceGetType(source) as String?, type.rawValue)
-                XCTAssertEqual(CGImageSourceGetCount(source), 2)
-                XCTAssertNotNil(CGImageSourceCreateImageAtIndex(source, 1, nil))
-                if kind == .gif { XCTAssertEqual(data, original) }
+                for delivery in [GIFDelivery.fileOnly, .fileAndData] {
+                    let payload = try await MediaPayload.prepare(file, mode: mode, forceGIF: true,
+                        delivery: delivery, clipboardDirectory: clipboard)
+                    XCTAssertTrue(payload.forcedGIF)
+                    XCTAssertEqual(payload.outputKind, .gif)
+                    XCTAssertEqual(service.send(payload, target: nil, restore: false), .copied)
+                    XCTAssertEqual(board.pasteboardItems?.count, 1)
+                    let item = try XCTUnwrap(board.pasteboardItems?.first)
+                    let urlString = try XCTUnwrap(item.string(forType: .fileURL))
+                    let url = try XCTUnwrap(URL(string: urlString))
+                    XCTAssertTrue(url.isFileURL)
+                    XCTAssertEqual(url.pathExtension, "gif")
+                    XCTAssertTrue(url.path.hasPrefix(clipboard.path))
+                    let fileData = try Data(contentsOf: url)
+                    let fileSource = try XCTUnwrap(CGImageSourceCreateWithData(fileData as CFData, nil))
+                    XCTAssertEqual(CGImageSourceGetType(fileSource) as String?, type.rawValue)
+                    XCTAssertEqual(CGImageSourceGetCount(fileSource), 2)
+                    XCTAssertNotNil(CGImageSourceCreateImageAtIndex(fileSource, 1, nil))
+                    if delivery == .fileOnly {
+                        XCTAssertEqual(item.types, [.fileURL])
+                        XCTAssertNil(item.data(forType: type))
+                    } else {
+                        XCTAssertTrue(item.types.contains(.fileURL))
+                        XCTAssertTrue(item.types.contains(type))
+                        let data = try XCTUnwrap(item.data(forType: type))
+                        XCTAssertEqual(data, fileData)
+                        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+                        XCTAssertEqual(CGImageSourceGetType(source) as String?, type.rawValue)
+                        XCTAssertEqual(CGImageSourceGetCount(source), 2)
+                        XCTAssertNotNil(CGImageSourceCreateImageAtIndex(source, 1, nil))
+                        if kind == .gif { XCTAssertEqual(data, original) }
+                    }
+                    XCTAssertFalse(item.types.contains(.png))
+                    XCTAssertFalse(item.types.contains(.tiff))
+                }
             }
             XCTAssertEqual(try Data(contentsOf: file.url), original)
         }
+    }
+
+    func testGIFDeliveryProfilesForSpecificApps() {
+        for bundleID in ["com.tencent.xinWeChat", "com.tencent.WeWorkMac",
+                         "com.apple.MobileSMS", "com.tinyspeck.slackmacgap",
+                         "com.tencent.qq", "com.hnc.Discord",
+                         "5ZSL2CJU2T.com.dingtalk.mac", nil] {
+            XCTAssertEqual(GIFCompatibility.delivery(for: bundleID), .fileOnly, bundleID ?? "nil")
+        }
+        for bundleID in ["ru.keepcoder.Telegram", "org.telegram.desktop"] {
+            XCTAssertEqual(GIFCompatibility.delivery(for: bundleID), .fileAndData, bundleID)
+        }
+    }
+
+    func testGIFDeliveryAvoidsDynamicTIFFConversionForFileOnlyProfile() async throws {
+        let f = try MediaFixture(self)
+        let file = try await f.imported(.png)
+        let clipboard = f.folder.appendingPathComponent("clipboard", isDirectory: true)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let service = PasteService(board: board)
+        let fileOnly = try await MediaPayload.prepare(file, mode: .automatic, forceGIF: true,
+            delivery: .fileOnly, clipboardDirectory: clipboard)
+        XCTAssertEqual(service.send(fileOnly, target: nil, restore: false), .copied)
+        XCTAssertEqual(board.availableType(from: [.tiff, .fileURL]), .fileURL)
+        XCTAssertNil(board.data(forType: .tiff))
+        let both = try await MediaPayload.prepare(file, mode: .automatic, forceGIF: true,
+            delivery: .fileAndData, clipboardDirectory: clipboard)
+        XCTAssertEqual(service.send(both, target: nil, restore: false), .copied)
+        XCTAssertEqual(board.availableType(from: [.tiff, .fileURL]), .tiff)
+        XCTAssertNotNil(board.data(forType: .tiff))
     }
 
     func testGIFExceptionsInvertDefaultForListedAppsOnly() throws {

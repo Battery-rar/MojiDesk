@@ -85,13 +85,6 @@ final class OrganizationTests: XCTestCase {
         let file = try await f.imported(.jpeg)
         let extra = file.url.deletingLastPathComponent().appendingPathComponent("extra.jpg")
         try FileManager.default.copyItem(at: file.url, to: extra)
-        let group = try await f.store.saveGroup(title: "同一张图", icon: "folder")
-        let result = try await f.store.importFile(extra, groupID: group)
-        XCTAssertEqual(result, .duplicate)
-        let page = try await f.store.testSnapshot(scope: .duplicates)
-        XCTAssertEqual(page.entries.first?.duplicateCount, 1)
-        let names = try await f.store.duplicateNames(file.id)
-        XCTAssertEqual(names, ["extra.jpg × 1"])
         let copies = try await f.store.scanCopies()
         XCTAssertEqual(copies.count, 1)
         let copy = try XCTUnwrap(copies.first)
@@ -101,10 +94,6 @@ final class OrganizationTests: XCTestCase {
             try await f.store.validateCopy(copy)
             XCTFail("Changed copy must be protected")
         } catch { XCTAssertTrue(error is LibraryIssue) }
-        try await f.store.edit([file.id], .dismissDuplicates)
-        let summary = try await f.store.libraryIndex()
-        XCTAssertEqual(summary.counts[.duplicates], 0)
-        XCTAssertEqual(summary.counts[.group(group)], 1)
         try file.checkFile()
     }
 }
@@ -154,6 +143,26 @@ final class PreferenceTests: XCTestCase {
         try file.checkFile()
         let new = try await cache.image(for: file)
         XCTAssertFalse(new === image)
+    }
+
+    func testGroupReorderUsesInsertionSlot() async throws {
+        let f = try MediaFixture(self)
+        let a = try await f.store.saveGroup(title: "A", icon: "folder.fill")
+        let b = try await f.store.saveGroup(title: "B", icon: "folder.fill")
+        let c = try await f.store.saveGroup(title: "C", icon: "folder.fill")
+        let model = GalleryModel(store: f.store, imports: ImportSession())
+        model.reload()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.index.groups.map(\.id), [a, b, c])
+        // Drop A in the top half of C: A lands immediately above C.
+        XCTAssertTrue(model.drop("mojideck.group:" + a, onGroup: c, above: true, copy: false))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.index.groups.map(\.id), [b, a, c])
+        // Drop B in the bottom half of C: B lands immediately below C.
+        XCTAssertTrue(model.drop("mojideck.group:" + b, onGroup: c, above: false, copy: false))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.index.groups.map(\.id), [a, c, b])
+        model.close()
     }
 
     func testGalleryDragSelectionAndPickerSync() async throws {

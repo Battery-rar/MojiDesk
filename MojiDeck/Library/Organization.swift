@@ -2,9 +2,14 @@ import Foundation
 import SQLite3
 
 enum MediaScope: Hashable, Sendable {
-    case all, favorites, pinned, ungrouped, duplicates, trash, group(String)
+    case all, favorites, pinned, ungrouped, duplicates, trash, group(String), tag(String)
 
-    var acceptsImports: Bool { self != .duplicates && self != .trash }
+    var acceptsImports: Bool {
+        switch self {
+        case .duplicates, .trash, .tag: false
+        default: true
+        }
+    }
 
     var groupID: String? { if case .group(let id) = self { id } else { nil } }
 
@@ -17,6 +22,7 @@ enum MediaScope: Hashable, Sendable {
         case .duplicates: "重复文件"
         case .trash: "最近删除"
         case .group: "角色分组"
+        case .tag(let name): name
         }
     }
 
@@ -29,8 +35,45 @@ enum MediaScope: Hashable, Sendable {
         case .duplicates: "square.on.square"
         case .trash: "trash"
         case .group: "folder"
+        case .tag: "tag"
         }
     }
+}
+
+enum TagColor: String, CaseIterable, Sendable, Codable {
+    case red, orange, yellow, green, blue, purple, gray
+
+    var title: String {
+        switch self {
+        case .red: "红色"
+        case .orange: "橙色"
+        case .yellow: "黄色"
+        case .green: "绿色"
+        case .blue: "蓝色"
+        case .purple: "紫色"
+        case .gray: "灰色"
+        }
+    }
+}
+
+struct TagInfo: Identifiable, Hashable, Sendable {
+    let name: String
+    var color: TagColor
+    var count: Int
+    var id: String { name.lowercased() }
+}
+
+struct TagEditorData: Sendable {
+    var tags: [TagInfo] = []
+    // Lowercased tag key -> number of target items carrying that tag.
+    var selectedCounts: [String: Int] = [:]
+}
+
+struct TagEditorUpdate: Sendable {
+    var newTags: [TagInfo] = []
+    var colorChanges: [String: TagColor] = [:]
+    var additions: [String] = []
+    var removals: [String] = []
 }
 
 struct RoleGroup: Identifiable, Equatable, Sendable {
@@ -43,6 +86,7 @@ struct RoleGroup: Identifiable, Equatable, Sendable {
 
 struct LibraryIndex: Sendable {
     var groups: [RoleGroup] = []
+    var tags: [TagInfo] = []
     var counts: [MediaScope: Int] = [:]
 }
 
@@ -50,20 +94,28 @@ enum BatchEdit: Sendable {
     case favorite(Bool), pin(Bool), trash(Bool)
     case tags([String], remove: Bool)
     case add(String, movingFrom: String? = nil), remove(String)
-    case dismissDuplicates
 }
 
 enum LibraryIssue: LocalizedError {
-    case invalidName, missing, badTag, changed, cleanup
+    case invalidName, missing, badTag, duplicateTag, changed, cleanup
     var errorDescription: String? {
         switch self {
         case .invalidName: "请使用 1–40 个字符的分组名，不能与已有分组重名。"
         case .missing: "图片或分组已变化，请刷新后重试。"
         case .badTag: "请填写标签，每个标签最多 32 个字符。"
+        case .duplicateTag: "已存在同名标签。"
         case .changed: "文件已变化，请检查图库文件后重试。"
         case .cleanup: "已删除图库记录，部分文件清理失败。下次启动时将重试。"
         }
     }
+}
+
+func normalizedTagName(_ raw: String) throws -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, trimmed.count <= 32, !trimmed.contains("\n"),
+          !trimmed.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+    else { throw LibraryIssue.badTag }
+    return trimmed
 }
 
 extension Database {
@@ -106,6 +158,116 @@ extension Database {
         try run("DELETE FROM memberships WHERE group_id=? AND item_id=?", [group, item])
         try run("UPDATE groups SET cover_id=NULL WHERE id=? AND cover_id=?", [group, item])
     }
+
+    func tagRow(named name: String) throws -> (name: String, color: TagColor)? {
+        var found: (String, TagColor)?
+        try run("SELECT name, color FROM tags WHERE name=?", [name]) { row in
+            let value = String(cString: sqlite3_column_text(row, 0))
+            let color = TagColor(rawValue: String(cString: sqlite3_column_text(row, 1))) ?? .blue
+            found = (value, color)
+        }
+        return found
+    }
+
+    func rebuildMediaForSharedFiles() throws {
+        try run("DROP TABLE IF EXISTS media_new")
+        try run("""
+            CREATE TABLE media_new(
+              item_id TEXT PRIMARY KEY NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+              sha256 TEXT NOT NULL,
+              width INTEGER NOT NULL, height INTEGER NOT NULL,
+              byte_count INTEGER NOT NULL, frames INTEGER NOT NULL,
+              imported_at REAL NOT NULL, trashed_at REAL)
+            """)
+        try run("""
+            INSERT INTO media_new(item_id, sha256, width, height, byte_count, frames, imported_at, trashed_at)
+            SELECT item_id, sha256, width, height, byte_count, frames, imported_at, trashed_at FROM media
+            """)
+        try run("DROP TABLE media")
+        try run("ALTER TABLE media_new RENAME TO media")
+        try run("CREATE INDEX media_order ON media(imported_at)")
+        try run("CREATE INDEX media_hash ON media(sha256, trashed_at)")
+        try run("""
+            CREATE TRIGGER enqueue_media AFTER INSERT ON media BEGIN
+                INSERT INTO local_index(item_id) VALUES (new.item_id);
+            END
+            """)
+    }
+
+    func migrateDuplicateLog() throws {
+        guard try !strings("SELECT name FROM sqlite_master WHERE type='table' AND name='duplicates'").isEmpty
+        else { return }
+        struct LegacyDuplicate {
+            let itemID: String
+            let filename: String
+            let hits: Int
+        }
+        var rows: [LegacyDuplicate] = []
+        try run("SELECT item_id, filename, hits FROM duplicates ORDER BY rowid") { row in
+            rows.append(LegacyDuplicate(itemID: String(cString: sqlite3_column_text(row, 0)),
+                                        filename: String(cString: sqlite3_column_text(row, 1)),
+                                        hits: Int(sqlite3_column_int64(row, 2))))
+        }
+        guard !rows.isEmpty else { return }
+        struct Parent {
+            let kind: String
+            let content: String
+            let sha256: String
+            let width: Int
+            let height: Int
+            let bytes: Int
+            let frames: Int
+            let importedAt: String
+        }
+        let now = String(Date().timeIntervalSince1970)
+        for legacy in rows {
+            var parent: Parent?
+            try run("""
+                SELECT i.kind, i.content, m.sha256, m.width, m.height, m.byte_count, m.frames, m.imported_at
+                FROM items i JOIN media m ON m.item_id=i.id
+                WHERE i.id=? AND m.trashed_at IS NULL
+                """, [legacy.itemID]) { row in
+                parent = Parent(kind: String(cString: sqlite3_column_text(row, 0)),
+                                content: String(cString: sqlite3_column_text(row, 1)),
+                                sha256: String(cString: sqlite3_column_text(row, 2)),
+                                width: Int(sqlite3_column_int64(row, 3)),
+                                height: Int(sqlite3_column_int64(row, 4)),
+                                bytes: Int(sqlite3_column_int64(row, 5)),
+                                frames: Int(sqlite3_column_int64(row, 6)),
+                                importedAt: String(cString: sqlite3_column_text(row, 7)))
+            }
+            guard let parent else { continue }
+            for _ in 0..<max(1, legacy.hits) {
+                let id = UUID().uuidString
+                try run("INSERT INTO items(id, kind, content, aliases) VALUES (?, ?, ?, ?)",
+                        [id, parent.kind, parent.content, legacy.filename])
+                try run("""
+                    INSERT INTO media(item_id, sha256, width, height, byte_count, frames, imported_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """, [id, parent.sha256, String(parent.width), String(parent.height),
+                          String(parent.bytes), String(parent.frames), now])
+                try run("INSERT INTO memberships VALUES ('media', ?, last_insert_rowid())", [id])
+            }
+        }
+        try run("DELETE FROM duplicates")
+    }
+
+    func ensureTag(named raw: String, color: TagColor? = nil) throws -> (name: String, color: TagColor) {
+        let name = try normalizedTagName(raw)
+        if var existing = try tagRow(named: name) {
+            if let color, existing.color != color {
+                try run("UPDATE tags SET color=? WHERE name=?", [color.rawValue, existing.name])
+                existing.color = color
+            }
+            return existing
+        }
+        let count = Int(try strings("SELECT count(*) FROM tags").first ?? "0") ?? 0
+        let chosen = color ?? TagColor.allCases[count % TagColor.allCases.count]
+        let position = Int(try strings("SELECT coalesce(max(position), -1) + 1 FROM tags").first ?? "0") ?? 0
+        try run("INSERT INTO tags(name,color,position) VALUES (?,?,?)",
+                [name, chosen.rawValue, String(position)])
+        return (name, chosen)
+    }
 }
 
 extension LibraryStore {
@@ -115,7 +277,8 @@ extension LibraryStore {
         try db.run("""
             SELECT count(*),coalesce(sum(i.favorite),0),coalesce(sum(i.pinned),0),
               sum(NOT EXISTS(SELECT 1 FROM memberships WHERE item_id=i.id AND group_id!='media')),
-              sum(EXISTS(SELECT 1 FROM duplicates WHERE item_id=i.id)),
+              (SELECT count(*) FROM (SELECT sha256 FROM media WHERE trashed_at IS NULL
+                GROUP BY sha256 HAVING count(*) > 1)),
               (SELECT count(*) FROM media WHERE trashed_at IS NOT NULL)
             FROM items i JOIN media m ON i.id=m.item_id WHERE m.trashed_at IS NULL
             """) { row in
@@ -143,7 +306,105 @@ extension LibraryStore {
             result.groups.append(group)
             result.counts[.group(group.id)] = group.count
         }
+        try db.run("""
+            SELECT t.name, t.color,
+              (SELECT count(*) FROM item_tags it JOIN media m ON m.item_id=it.item_id
+               WHERE it.tag=t.name AND m.trashed_at IS NULL)
+            FROM tags t ORDER BY t.position, t.name COLLATE NOCASE
+            """) { row in
+            func string(_ col: Int32) -> String { String(cString: sqlite3_column_text(row, col)) }
+            let name = string(0)
+            let color = TagColor(rawValue: string(1)) ?? .blue
+            let count = Int(sqlite3_column_int64(row, 2))
+            result.tags.append(TagInfo(name: name, color: color, count: count))
+            result.counts[.tag(name)] = count
+        }
         return result
+    }
+
+    func tagEditorData(ids: Set<String>) throws -> TagEditorData {
+        let db = try database()
+        var data = TagEditorData()
+        try db.run("""
+            SELECT t.name, t.color,
+              (SELECT count(*) FROM item_tags it JOIN media m ON m.item_id=it.item_id
+               WHERE it.tag=t.name AND m.trashed_at IS NULL)
+            FROM tags t ORDER BY t.position, t.name COLLATE NOCASE
+            """) { row in
+            let name = String(cString: sqlite3_column_text(row, 0))
+            let color = TagColor(rawValue: String(cString: sqlite3_column_text(row, 1))) ?? .blue
+            data.tags.append(TagInfo(name: name, color: color, count: Int(sqlite3_column_int64(row, 2))))
+        }
+        guard !ids.isEmpty else { return data }
+        let list = Array(ids)
+        let placeholders = Array(repeating: "?", count: list.count).joined(separator: ",")
+        try db.run("SELECT tag FROM item_tags WHERE item_id IN (\(placeholders))", list) { row in
+            let tag = String(cString: sqlite3_column_text(row, 0)).lowercased()
+            data.selectedCounts[tag, default: 0] += 1
+        }
+        return data
+    }
+
+    func applyTagEditor(ids: Set<String>, update: TagEditorUpdate) throws {
+        let db = try database()
+        try db.transaction {
+            for id in ids {
+                guard try !db.strings("SELECT item_id FROM media WHERE item_id=?", [id]).isEmpty
+                else { throw LibraryIssue.missing }
+            }
+            for tag in update.newTags {
+                _ = try db.ensureTag(named: tag.name, color: tag.color)
+            }
+            for (name, color) in update.colorChanges {
+                guard let existing = try db.tagRow(named: name) else { continue }
+                try db.run("UPDATE tags SET color=? WHERE name=?", [color.rawValue, existing.name])
+            }
+            for raw in update.additions {
+                let tag = try db.ensureTag(named: raw)
+                for id in ids {
+                    try db.run("INSERT OR IGNORE INTO item_tags VALUES (?, ?)", [id, tag.name])
+                }
+            }
+            for raw in update.removals {
+                let name = try normalizedTagName(raw)
+                for id in ids {
+                    try db.run("DELETE FROM item_tags WHERE item_id=? AND tag=?", [id, name])
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func renameTag(_ name: String, to newName: String) throws -> String {
+        let db = try database()
+        let trimmed = try normalizedTagName(newName)
+        var result = trimmed
+        try db.transaction {
+            guard let existing = try db.tagRow(named: name) else { throw LibraryIssue.missing }
+            if let conflict = try db.tagRow(named: trimmed),
+               conflict.name.caseInsensitiveCompare(existing.name) != .orderedSame {
+                throw LibraryIssue.duplicateTag
+            }
+            try db.run("UPDATE tags SET name=? WHERE name=?", [trimmed, existing.name])
+            try db.run("UPDATE item_tags SET tag=? WHERE tag=?", [trimmed, existing.name])
+            result = trimmed
+        }
+        return result
+    }
+
+    func setTagColor(_ name: String, color: TagColor) throws {
+        let db = try database()
+        guard let existing = try db.tagRow(named: name) else { throw LibraryIssue.missing }
+        try db.run("UPDATE tags SET color=? WHERE name=?", [color.rawValue, existing.name])
+    }
+
+    func deleteTag(_ name: String) throws {
+        let db = try database()
+        try db.transaction {
+            guard let existing = try db.tagRow(named: name) else { throw LibraryIssue.missing }
+            try db.run("DELETE FROM item_tags WHERE tag=?", [existing.name])
+            try db.run("DELETE FROM tags WHERE name=?", [existing.name])
+        }
     }
 
     @discardableResult
@@ -243,24 +504,21 @@ extension LibraryStore {
                 case .tags(let tags, let remove):
                     guard !tags.isEmpty else { throw LibraryIssue.badTag }
                     for raw in tags {
-                        let tag = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !tag.isEmpty, tag.count <= 32, !tag.contains("\n") else { throw LibraryIssue.badTag }
-                        if remove { try db.run("DELETE FROM item_tags WHERE item_id=? AND tag=?", [id, tag]) }
-                        else { try db.run("INSERT OR IGNORE INTO item_tags VALUES (?, ?)", [id, tag]) }
+                        let tag = try normalizedTagName(raw)
+                        if remove {
+                            try db.run("DELETE FROM item_tags WHERE item_id=? AND tag=?", [id, tag])
+                        } else {
+                            let canonical = try db.ensureTag(named: tag)
+                            try db.run("INSERT OR IGNORE INTO item_tags VALUES (?, ?)", [id, canonical.name])
+                        }
                     }
                 case .add(let group, let from):
                     try db.addMember(id, to: group)
                     if let from, from != group { try db.removeMember(id, from: from) }
                 case .remove(let group):
                     try db.removeMember(id, from: group)
-                case .dismissDuplicates:
-                    try db.run("DELETE FROM duplicates WHERE item_id=?", [id])
                 }
             }
         }
-    }
-
-    func duplicateNames(_ id: String) throws -> [String] {
-        try database().strings("SELECT filename || ' × ' || hits FROM duplicates WHERE item_id=? ORDER BY hits DESC", [id])
     }
 }

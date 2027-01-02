@@ -86,7 +86,10 @@ struct AboutView: View {
                 }
             }
         }
-        .padding(.horizontal, 30).padding(.top, 49).padding(.bottom, 24)
+        .padding(.leading, LiquidLayout.contentLeading)
+        .padding(.trailing, LiquidLayout.contentTrailing)
+        .padding(.top, LiquidLayout.contentTop)
+        .padding(.bottom, LiquidLayout.contentBottom)
         .onChange(of: selection) { index = 0; copied = false }
         .onChange(of: search) { index = 0 }
         .background {

@@ -1,6 +1,13 @@
 import AppKit
 import Observation
 
+struct DuplicateTrashWarning: Identifiable, Equatable {
+    let id = UUID()
+    let ids: Set<String>
+    let keptCount: Int
+    let message: String
+}
+
 @MainActor @Observable
 final class GalleryModel {
     let store: LibraryStore
@@ -11,6 +18,8 @@ final class GalleryModel {
     }
     var onKaomojiImport: (([DeckItem]) -> Void)?
     var kaomoji: [DeckItem] = []
+    // Bumped whenever library data reloads so the dashboard refreshes while it is visible.
+    var revision = 0
     var draft = "" { didSet { if draft != oldValue { draftMessage = nil } } }
     var draftMessage: String?
     private(set) var savingDraft = false
@@ -36,7 +45,10 @@ final class GalleryModel {
     func loadKaomoji() async {
         do {
             let snapshot = try await store.load()
-            if !Task.isCancelled { kaomoji = snapshot.entries.filter { $0.deck == .kaomoji } }
+            if !Task.isCancelled {
+                kaomoji = snapshot.entries.filter { $0.deck == .kaomoji }
+                revision &+= 1
+            }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -79,7 +91,11 @@ final class GalleryModel {
         }
     }
 
-    var tagText = ""
+    var tagEditor: TagEditorModel?
+    var tagEditorVisible = false
+    var duplicateGroups: [DuplicateGroup] = []
+    var duplicateKeeps: [String: String] = [:]
+    var duplicateTrashWarning: DuplicateTrashWarning?
     var copies: [ExtraCopy] = []
     var scanning = false
     var scanned = false
@@ -106,7 +122,6 @@ final class GalleryModel {
         scope = target
         selected.removeAll()
         query = ""
-        tagText = ""
         reload()
     }
 
@@ -142,6 +157,7 @@ final class GalleryModel {
     func reload(debounce: Bool = false) {
         read?.cancel()
         playback.stop()
+        revision &+= 1
         loading = true
         read = Task {
             do {
@@ -149,6 +165,10 @@ final class GalleryModel {
                 let summary = try await store.libraryIndex()
                 try Task.checkCancellation()
                 if let key = scope.groupID, !summary.groups.contains(where: { $0.id == key }) { scope = .all }
+                if case .tag(let name) = scope,
+                   !summary.tags.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                    scope = .all
+                }
                 let keys = try await store.mediaIndex(query: query, scope: scope)
                 try Task.checkCancellation()
                 index = summary
@@ -156,6 +176,12 @@ final class GalleryModel {
                 if let ranked = try await store.semanticResults(query: query, scope: scope) {
                     try Task.checkCancellation()
                     items = GridEntry.media(ranked, store: store)
+                }
+                duplicateGroups = scope == .duplicates ? try await store.duplicateGroups() : []
+                duplicateKeeps = duplicateKeeps.filter { hash, keep in
+                    duplicateGroups.contains { group in
+                        group.hash == hash && group.records.contains { $0.id == keep }
+                    }
                 }
                 try Task.checkCancellation()
                 selected.formIntersection(items.map(\.id))
@@ -203,14 +229,121 @@ final class GalleryModel {
         write { store in try await store.edit(targets, change) }
     }
 
-    func applyTags(remove: Bool) {
-        let tags = tagText.components(separatedBy: CharacterSet(charactersIn: ",，、;\n"))
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    func beginTagEditing() {
+        guard page == .gallery, scope != .trash, !deleting else { return }
         let targets = selected
-        write { [weak self] store in
-            try await store.edit(targets, .tags(tags, remove: remove))
-            self?.tagText = ""
+        guard !targets.isEmpty else { return }
+        Task {
+            do {
+                let data = try await store.tagEditorData(ids: targets)
+                try Task.checkCancellation()
+                tagEditor = TagEditorModel(targetIDs: targets, data: data)
+                tagEditorVisible = true
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
         }
+    }
+
+    func finishTagEditing(_ editor: TagEditorModel) {
+        guard tagEditor === editor, !editor.committed else { return }
+        editor.committed = true
+        let update = editor.makeUpdate()
+        let targets = editor.targetIDs
+        guard !update.newTags.isEmpty || !update.colorChanges.isEmpty ||
+              !update.additions.isEmpty || !update.removals.isEmpty else { return }
+        write { store in try await store.applyTagEditor(ids: targets, update: update) }
+    }
+
+    func renameTag(_ tag: TagInfo, to newName: String) {
+        let oldName = tag.name
+        write { [weak self] store in
+            let renamed = try await store.renameTag(oldName, to: newName)
+            if case .tag(let current) = self?.scope,
+               current.caseInsensitiveCompare(oldName) == .orderedSame {
+                self?.scope = .tag(renamed)
+            }
+        }
+    }
+
+    func setTagColor(_ tag: TagInfo, color: TagColor) {
+        let name = tag.name
+        write { store in try await store.setTagColor(name, color: color) }
+    }
+
+    func deleteTag(_ tag: TagInfo) {
+        let name = tag.name
+        write { [weak self] store in
+            try await store.deleteTag(name)
+            if case .tag(let current) = self?.scope,
+               current.caseInsensitiveCompare(name) == .orderedSame {
+                self?.scope = .all
+            }
+        }
+    }
+
+    func duplicateKeepID(for group: DuplicateGroup) -> String {
+        if let override = duplicateKeeps[group.hash],
+           group.records.contains(where: { $0.id == override }) {
+            return override
+        }
+        return group.keep.id
+    }
+
+    func setDuplicateKeep(_ id: String, for group: DuplicateGroup) {
+        guard group.records.contains(where: { $0.id == id }) else { return }
+        duplicateKeeps[group.hash] = id
+    }
+
+    func mergeDuplicates(hashes: [String]) {
+        let targets = Set(hashes)
+        let plans = duplicateGroups.filter { targets.contains($0.hash) }.compactMap { group -> DuplicateMergePlan? in
+            let keep = duplicateKeepID(for: group)
+            let duplicates = group.records.map(\.id).filter { $0 != keep }
+            guard !duplicates.isEmpty else { return nil }
+            return DuplicateMergePlan(keepID: keep, duplicateIDs: duplicates)
+        }
+        guard !plans.isEmpty else { return }
+        for hash in targets { duplicateKeeps.removeValue(forKey: hash) }
+        write { store in try await store.mergeDuplicates(plans) }
+    }
+
+    func mergeAllDuplicates() {
+        mergeDuplicates(hashes: duplicateGroups.map(\.hash))
+    }
+
+    // Trash selected records by item ID. In the duplicates view, selecting every record of a
+    // content group would empty it, so keep one record per group and ask for confirmation.
+    func requestTrash(_ ids: Set<String>? = nil) {
+        let targets = ids ?? selected
+        guard !targets.isEmpty else { return }
+        guard scope == .duplicates else {
+            edit(.trash(true), ids: targets)
+            return
+        }
+        var protected = Set<String>()
+        for group in duplicateGroups {
+            let activeIDs = Set(group.records.map(\.id))
+            let hit = activeIDs.intersection(targets)
+            guard !hit.isEmpty, hit.count == activeIDs.count else { continue }
+            let preferred = duplicateKeepID(for: group)
+            if hit.contains(preferred) { protected.insert(preferred) }
+            else if let fallback = group.records.first(where: { hit.contains($0.id) }) { protected.insert(fallback.id) }
+        }
+        guard !protected.isEmpty else {
+            edit(.trash(true), ids: targets)
+            return
+        }
+        let rest = targets.subtracting(protected)
+        guard !rest.isEmpty else { return }
+        duplicateTrashWarning = DuplicateTrashWarning(ids: rest, keptCount: protected.count,
+            message: "选中了整组重复文件。每组至少保留 1 张：将保留 \(protected.count) 张，并把其余 \(rest.count) 张移到最近删除。")
+    }
+
+    func confirmDuplicateTrash() {
+        guard let warning = duplicateTrashWarning else { return }
+        duplicateTrashWarning = nil
+        edit(.trash(true), ids: warning.ids)
     }
 
     func payload(for id: String) -> String {
@@ -224,16 +357,24 @@ final class GalleryModel {
     }
 
     func drop(_ value: String, onGroup destination: String, copy: Bool) -> Bool {
-        guard allowsDrop else { return false }
+        drop(value, onGroup: destination, above: false, copy: copy)
+    }
+
+    // `above` places a dragged group in the insertion slot above/below the target row.
+    // Image drops ignore it and only require a writable gallery scope.
+    func drop(_ value: String, onGroup destination: String, above: Bool, copy: Bool) -> Bool {
         if value.hasPrefix("mojideck.group:") {
             let id = String(value.dropFirst("mojideck.group:".count))
             var order = index.groups.map(\.id)
-            guard let source = order.firstIndex(of: id), let target = order.firstIndex(of: destination),
-                  source != target else { return false }
+            guard let source = order.firstIndex(of: id), let targetIndex = order.firstIndex(of: destination),
+                  source != targetIndex else { return false }
             order.remove(at: source)
-            order.insert(id, at: target)
+            guard let target = order.firstIndex(of: destination) else { return false }
+            let insertion = above ? target : target + 1
+            order.insert(id, at: min(insertion, order.count))
             write { store in try await store.reorderGroups(order) }
         } else {
+            guard allowsDrop else { return false }
             let ids = draggedIDs(value)
             guard !ids.isEmpty, scope != .trash else { return false }
             edit(.add(destination, movingFrom: copy ? nil : scope.groupID), ids: Set(ids))

@@ -38,16 +38,17 @@ final class ImportAndNoticeTests: XCTestCase {
         XCTAssertTrue(gallery.pasteImages(from: board))
         try await finish(gallery.imports)
         XCTAssertEqual(gallery.imports.report?.added, 1)
+        XCTAssertEqual(gallery.imports.report?.duplicates, 0)
         let results = try await f.store.testSnapshot(scope: .group(role))
         XCTAssertEqual(results.entries.count, 3)
-        XCTAssertEqual(results.entries.first?.media?.frames, 3)
+        XCTAssertTrue(results.entries.contains { $0.media?.frames == 3 })
         board.clearContents()
         board.setData(try Data(contentsOf: png), forType: .png)
         XCTAssertTrue(gallery.pasteImages(from: board))
         try await finish(gallery.imports)
         XCTAssertEqual(gallery.imports.report?.duplicates, 1)
         let progress = try await f.store.indexProgress()
-        XCTAssertEqual(progress.total, 3)
+        XCTAssertEqual(progress.total, 4)
     }
 
     func testPanelClipboardRespectsCurrentRoleAndSearch() async throws {

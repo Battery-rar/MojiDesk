@@ -10,10 +10,45 @@ enum GIFPolicy {
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
     }
 
+    // `force == false` is an allow-list: only listed apps are forced. `force == true` is a
+    // block-list: every app except those listed is forced.
     static func enabled(for bundleID: String?, defaults: UserDefaults) -> Bool {
         let apps = applications(defaults.data(forKey: appsKey))
         let listed = bundleID.map { apps[$0] != nil } ?? false
         return defaults.bool(forKey: defaultKey) != listed
+    }
+}
+
+/// How a forced GIF is advertised to the receiving app.
+///
+/// Every representation is a real animated GIF file: there is no PNG/TIFF fallback, so
+/// receivers cannot silently downgrade the paste to a still image.
+/// - `fileOnly`: one sandbox-scoped `.gif` file URL. This is the safe default because
+///   AppKit derives an `NSImage` (single-frame `public.tiff`) on demand when raw GIF bytes
+///   are also declared; file-URL-first apps (WeChat, WeCom, Messages, Slack, Chromium-based
+///   clients) use the `.gif` file name and keep the animation.
+/// - `fileAndData`: one pasteboard item carrying both the `.gif` file URL and
+///   `com.compuserve.gif` bytes for native image-data readers such as Telegram.
+///
+/// The file URL is written through `NSPasteboard.writeObjects([NSURL])` first so AppKit
+/// attaches the sandbox extension sandboxed receivers need.
+enum GIFDelivery: Equatable, Sendable {
+    case fileOnly
+    case fileAndData
+}
+
+enum GIFCompatibility {
+    // Native readers that consume `com.compuserve.gif` data instead of a file URL.
+    // Telegram for macOS reads the GIF pasteboard type directly; adding the data flavour
+    // keeps the paste inline and animated there while every other app stays file-first.
+    static let fileAndDataBundleIDs: Set<String> = [
+        "ru.keepcoder.Telegram",
+        "org.telegram.desktop"
+    ]
+
+    static func delivery(for bundleID: String?) -> GIFDelivery {
+        guard let bundleID else { return .fileOnly }
+        return fileAndDataBundleIDs.contains(bundleID) ? .fileAndData : .fileOnly
     }
 }
 
@@ -74,7 +109,7 @@ struct GIFOutputSettings: View {
                 }
             }
         } footer: {
-            Text("规则按呼出面板时的前台 App 生效。强制转换优先于图片发送方式，仅输出 GIF，已有动图保留原始帧。")
+            Text("规则按呼出面板时的前台 App 生效。强制转换优先于图片发送方式：已有动图保留原始帧，PNG 和 JPEG 转为两帧 GIF。输出提供可被沙盒应用读取的 .gif 文件；Telegram 额外携带 GIF 数据，避免粘贴成静态图。")
         }
         .alert("部分项目缺少有效的 App 标识，已跳过。", isPresented: $invalid) { Button("好") {} }
     }

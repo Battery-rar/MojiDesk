@@ -87,15 +87,13 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("设置").font(.system(size: 29, weight: .bold))
-                .padding(.leading, 31).padding(.top, 49)
             Picker("设置分类", selection: $pane) {
                 ForEach(SettingsPane.allCases, id: \.self) { option in
                     Label(option.rawValue, systemImage: option.icon).tag(option)
                 }
             }
             .labelsHidden().pickerStyle(.segmented).controlSize(.large)
-            .padding(.horizontal, 31).padding(.top, 20)
+            .padding(.horizontal, 11).padding(.top, LiquidLayout.contentTop)
             Form {
                 switch pane {
                 case .general: general
@@ -110,7 +108,9 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .padding(.horizontal, 11)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.leading, LiquidLayout.contentLeading - 11)
+        .padding(.trailing, LiquidLayout.contentTrailing - 11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .task(id: pane) { await model.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await model.refresh() }

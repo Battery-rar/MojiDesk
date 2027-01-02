@@ -343,7 +343,7 @@ final class SystemTests: XCTestCase {
         XCTAssertEqual(gallery.backgroundColor, .windowBackgroundColor)
         XCTAssertTrue(gallery.styleMask.contains(.fullSizeContentView))
         XCTAssertTrue(gallery.titlebarAppearsTransparent)
-        XCTAssertEqual(gallery.titleVisibility, .hidden)
+        XCTAssertEqual(gallery.titleVisibility, .visible)
         gallery.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertEqual(model.items.count, 16)
@@ -353,7 +353,6 @@ final class SystemTests: XCTestCase {
         model.query = "周末"
         try await Task.sleep(for: .milliseconds(300))
         model.selected = ids
-        model.tagText = "未提交"
         windows.show(.settings) { XCTFail("Should reuse one window"); return content }
         XCTAssertTrue(windows.window === gallery)
         XCTAssertTrue(windows.model === model)
@@ -387,7 +386,6 @@ final class SystemTests: XCTestCase {
         windows.show(.gallery) { XCTFail("Should reuse one window"); return content }
         XCTAssertEqual(model.query, "周末")
         XCTAssertEqual(model.selected, ids)
-        XCTAssertEqual(model.tagText, "未提交")
         XCTAssertEqual(model.pane, .paste)
         gallery.close()
         XCTAssertNil(windows.window)
@@ -395,6 +393,192 @@ final class SystemTests: XCTestCase {
         windows.show(.about) { content }
         XCTAssertTrue(windows.window !== gallery)
         XCTAssertEqual(windows.model?.page, .about)
+    }
+
+    func testGalleryToolbarTagsSidebarAndTagEditor() async throws {
+        let f = try MediaFixture(self)
+        let role = try await f.store.saveGroup(title: "呆猫", icon: "cat.fill")
+        var ids: [String] = []
+        for index in 0..<24 {
+            let url = try f.image("表情-\(index).png", kind: .png, width: 160, height: 160, variant: index * 20)
+            _ = try await f.store.importFile(url, groupID: index < 5 ? role : nil)
+        }
+        let imported = try await f.store.testSnapshot()
+        ids = imported.entries.map(\.id)
+        try await f.store.edit(Set(ids.prefix(2)), .tags(["开心"], remove: false))
+        try await f.store.edit([ids[2]], .tags(["开心"], remove: false))
+        try await f.store.edit([ids[0], ids[2]], .tags(["周末"], remove: false))
+        try await f.store.edit([ids[5]], .tags(["旅行"], remove: false))
+
+        let model = GalleryModel(store: f.store, imports: ImportSession())
+        let windows = AppWindows(autosaveName: nil)
+        let content = GalleryView(model: model, shortcut: GlobalShortcut {}, indexing: IndexController(store: f.store),
+                                  pickFiles: { nil }, showReport: {})
+        windows.show(.gallery) { content }
+        let window = try XCTUnwrap(windows.window)
+        defer { windows.window?.close() }
+        window.appearance = NSAppearance(named: .aqua)
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(model.index.tags.map(\.name), ["开心", "周末", "旅行"])
+        XCTAssertEqual(model.index.tags.first { $0.name == "开心" }?.count, 3)
+        print("TOOLBAR_NORMAL", window.toolbar?.items.count ?? -1, window.toolbar?.items.map { $0.itemIdentifier.rawValue } ?? [], "title", window.title)
+        XCTAssertFalse(window.toolbar?.items.isEmpty ?? true)
+        try attachPanel(window, name: "GalleryToolbar")
+
+        // Scroll the grid behind the native toolbar; glass capsules should sit over it.
+        if let scroll = allScrollViews(try XCTUnwrap(window.contentView)).first(where: {
+            $0.contentView.bounds.width > 600 && ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height
+        }), let document = scroll.documentView {
+            let target = min(260, max(0, document.bounds.height - scroll.contentView.bounds.height))
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: target))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await Task.sleep(for: .milliseconds(350))
+            try attachPanel(window, name: "GalleryToolbarScrolled")
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await Task.sleep(for: .milliseconds(200))
+        } else {
+            XCTFail("Gallery grid should be vertically scrollable")
+        }
+
+        model.selected = Set(ids.prefix(2))
+        try await Task.sleep(for: .milliseconds(350))
+        try attachPanel(window, name: "GalleryToolbarSelected")
+
+        // Tag editing state: 开心 is all, 周末 is mixed (1 of 2 selected), 旅行 is none.
+        model.beginTagEditing()
+        for _ in 0..<200 where model.tagEditor == nil || !model.tagEditorVisible {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(model.tagEditorVisible)
+        let editor = try XCTUnwrap(model.tagEditor)
+        XCTAssertEqual(editor.entries.first { $0.name == "开心" }?.state, .all)
+        XCTAssertEqual(editor.entries.first { $0.name == "周末" }?.state, .mixed)
+        XCTAssertEqual(editor.entries.first { $0.name == "旅行" }?.state, TagEditorModel.CheckState.none)
+        editor.search = "新标签"
+        editor.newColor = .green
+        editor.submit()
+        let updateCount = editor.entries.count
+        XCTAssertEqual(updateCount, 4)
+        model.finishTagEditing(editor)
+        model.tagEditorVisible = false
+        for _ in 0..<200 {
+            let latest = try? await f.store.libraryIndex()
+            if latest?.tags.first(where: { $0.name == "新标签" })?.count == 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let index = try await f.store.libraryIndex()
+        XCTAssertEqual(index.tags.first { $0.name == "新标签" }?.color, .green)
+        XCTAssertEqual(index.tags.first { $0.name == "新标签" }?.count, 2)
+        let selectedAgain = try await f.store.testSnapshot(scope: .tag("新标签"))
+        XCTAssertEqual(Set(selectedAgain.entries.map(\.id)), Set(ids.prefix(2)))
+
+        // Host the tag editor in its own window for a visual preview.
+        let previewEditor = TagEditorModel(targetIDs: Set(ids.prefix(2)),
+            data: try await f.store.tagEditorData(ids: Set(ids.prefix(2))))
+        let preview = TagEditorView(model: model, editor: previewEditor)
+        let tagWindow = AppWindows.makeWindow(preview, title: "标签", size: NSSize(width: 320, height: 400))
+        defer { tagWindow.close() }
+        tagWindow.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(400))
+        try attachPanel(tagWindow, name: "TagEditor")
+
+        // Clicking a tag in the sidebar filters the main content.
+        model.open(.tag("开心"))
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(Set(model.items.map(\.id)), Set([ids[0], ids[1], ids[2]]))
+    }
+
+    func testDuplicatesViewGroupsAndSidebarCount() async throws {
+        let f = try MediaFixture(self)
+        let source = try f.image("重复-A.png", kind: .png, width: 160, height: 160, variant: 12)
+        let copy1 = f.folder.appendingPathComponent("重复-B.png")
+        let copy2 = f.folder.appendingPathComponent("重复-C.png")
+        try FileManager.default.copyItem(at: source, to: copy1)
+        try FileManager.default.copyItem(at: source, to: copy2)
+        let group = try await f.store.saveGroup(title: "小豆泥", icon: "dog.fill")
+        _ = try await f.store.importFile(source, groupID: group)
+        _ = try await f.store.importFile(copy1)
+        _ = try await f.store.importFile(copy2)
+        let other = try f.image("另一组.jpg", kind: .jpeg, width: 120, height: 120, variant: 180)
+        let otherCopy = f.folder.appendingPathComponent("另一组副本.jpg")
+        try FileManager.default.copyItem(at: other, to: otherCopy)
+        _ = try await f.store.importFile(other)
+        _ = try await f.store.importFile(otherCopy)
+        let snapshot = try await f.store.testSnapshot(scope: .all)
+        let first = try XCTUnwrap(snapshot.entries.first)
+        try await f.store.edit([first.id], .tags(["收藏组"], remove: false))
+        try await f.store.edit([first.id], .favorite(true))
+
+        let model = GalleryModel(store: f.store, imports: ImportSession())
+        let windows = AppWindows(autosaveName: nil)
+        let content = GalleryView(model: model, shortcut: GlobalShortcut {}, indexing: IndexController(store: f.store),
+                                  pickFiles: { nil }, showReport: {})
+        windows.show(.gallery) { content }
+        let window = try XCTUnwrap(windows.window)
+        defer { windows.window?.close() }
+        model.open(.duplicates)
+        for _ in 0..<400 where model.duplicateGroups.count != 2 || model.loading {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.duplicateGroups.count, 2)
+        XCTAssertEqual(model.index.counts[.duplicates], 2)
+        XCTAssertEqual(model.items.count, 5)
+        window.appearance = NSAppearance(named: .aqua)
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(700))
+        try attachPanel(window, name: "Duplicates")
+    }
+
+    func testDashboardRolesAndKaomojiShelf() async throws {
+        let f = try MediaFixture(self)
+        let cats = try await f.store.saveGroup(title: "呆猫", icon: "cat.fill")
+        let beans = try await f.store.saveGroup(title: "小豆泥", icon: "dog.fill")
+        for index in 0..<12 {
+            let kind: MediaKind = index % 3 == 0 ? .gif : .png
+            let url = try f.image("cat-\(index).\(kind.rawValue)", kind: kind,
+                                  width: 180, height: 180, frames: kind == .gif ? 2 : 1, variant: index * 15)
+            _ = try await f.store.importFile(url, groupID: cats)
+        }
+        for index in 0..<6 {
+            let url = try f.image("bean-\(index).png", kind: .png, width: 180, height: 180, variant: 90 + index * 20)
+            _ = try await f.store.importFile(url, groupID: beans)
+        }
+        _ = try await f.store.importKaomoji("(๑•᎑•๑)\n(*ˊᵕˋ*)ﾉ\n(｡•̀ᴗ-)✧\n(˶ᵔ ᵕ ᵔ˶)\n(o´ω｀o)\n(๑˃ᴗ˂)ﻭ\n( T_T)＼(^-^ )")
+        let model = GalleryModel(store: f.store, imports: ImportSession())
+        let windows = AppWindows(autosaveName: nil)
+        let content = GalleryView(model: model, shortcut: GlobalShortcut {}, indexing: IndexController(store: f.store),
+                                  pickFiles: { nil }, showReport: {})
+        windows.show(.dashboard) { content }
+        let window = try XCTUnwrap(windows.window)
+        defer { windows.window?.close() }
+        XCTAssertEqual(model.page, .dashboard)
+        XCTAssertEqual(window.title, "主页")
+        window.appearance = NSAppearance(named: .aqua)
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(900))
+        try attachPanel(window, name: "Dashboard")
+        window.appearance = NSAppearance(named: .darkAqua)
+        try await Task.sleep(for: .milliseconds(350))
+        try attachPanel(window, name: "DashboardDark")
+
+        let root = try XCTUnwrap(window.contentView)
+        // Scroll the dashboard so the kaomoji shelf is included in the preview.
+        if let scroll = allScrollViews(root).first(where: { $0.contentView.bounds.width > 600 &&
+            ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height }),
+           let document = scroll.documentView {
+            let bottom = max(0, document.bounds.height - scroll.contentView.bounds.height)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await Task.sleep(for: .milliseconds(350))
+            try attachPanel(window, name: "DashboardKaomoji")
+        } else {
+            XCTFail("Dashboard should contain a vertically scrollable shelf")
+        }
+        windows.show(.gallery) { XCTFail("Should reuse one window"); return content }
+        XCTAssertEqual(model.page, .gallery)
+        XCTAssertFalse(window.title.isEmpty)
     }
 
     func testIndexSettingsWindow() async throws {
@@ -459,6 +643,11 @@ final class SystemTests: XCTestCase {
             }
             try attachPanel(panel, name: "Panel-" + style.rawValue)
         }
+    }
+
+    private func allScrollViews(_ view: NSView) -> [NSScrollView] {
+        if let scroll = view as? NSScrollView { return [scroll] }
+        return view.subviews.flatMap { allScrollViews($0) }
     }
 
     private func attachPanel(_ panel: NSWindow, name: String) throws {

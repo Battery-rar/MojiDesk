@@ -133,13 +133,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard panel?.isVisible == true else { return }
         let initialChange = NSPasteboard.general.changeCount
         let forceGIF = item.media != nil && GIFPolicy.enabled(for: target?.bundleIdentifier, defaults: defaults)
+        let delivery = GIFCompatibility.delivery(for: target?.bundleIdentifier)
         let mode = defaults.string(forKey: "imageSendMode").flatMap(SendMode.init(rawValue:)) ?? .automatic
         closePanel()
         // Let AppKit return key status to the document before delivering the paste chord.
         Task {
             let payload: MediaPayload?
             do {
-                if let media = item.media { payload = try await MediaPayload.prepare(media, mode: mode, forceGIF: forceGIF) }
+                if let media = item.media {
+                    payload = try await MediaPayload.prepare(media, mode: mode, forceGIF: forceGIF, delivery: delivery)
+                }
                 else { payload = nil }
             } catch {
                 flash(forceGIF ? "无法生成 GIF，请检查原图或调整转换规则" : "无法读取图片，请重新导入或尝试文件模式", error: true)
@@ -200,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         closePanel()
         let alert = NSAlert()
         alert.messageText = report.summary
-        alert.informativeText = "相同文件只保留一份。文件名不同但内容相同也会去重。"
+        alert.informativeText = "相同内容的图片会保留为独立副本并共享同一物理文件；可在「重复文件」中合并角色、标签、收藏和置顶后清理副本。"
         if !report.failures.isEmpty {
             let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 390, height: 150))
             let text = NSTextView(frame: scroll.bounds)

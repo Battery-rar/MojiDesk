@@ -2,6 +2,7 @@ import SwiftUI
 import Carbon.HIToolbox
 
 enum MainPage: String {
+    case dashboard = "主页"
     case gallery = "图库管理"
     case kaomoji = "颜文字"
     case settings = "设置"
@@ -82,17 +83,22 @@ final class AppWindows: NSObject, NSWindowDelegate {
     static func makeWindow<Content: View>(_ view: Content, title: String, size: NSSize) -> LibraryWindow {
         let host = NSHostingController(rootView: view)
         host.sizingOptions = []
-        let window = LibraryWindow(contentViewController: host)
+        // Give the window its native toolbar before installing the SwiftUI hosting
+        // controller. If the hosting controller is attached first, SwiftUI's `.toolbar`
+        // content is not installed into the empty NSToolbar until the next view update.
+        let window = LibraryWindow(contentRect: NSRect(origin: .zero, size: size),
+                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                   backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = title
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        window.titleVisibility = .hidden
+        window.titleVisibility = .visible
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.toolbarStyle = .unified
         window.toolbar = NSToolbar()
         window.isOpaque = true
         window.backgroundColor = .windowBackgroundColor
+        window.contentViewController = host
         window.setContentSize(size)
         window.contentMinSize = NSSize(width: 900, height: 580)
         window.center()
