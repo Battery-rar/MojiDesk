@@ -369,7 +369,8 @@ private struct GalleryTile: View {
         } label: {
             VStack(spacing: 5) {
                 if let file = item.media {
-                    MediaTile(file: file, playback: model.playback)
+                    MediaTile(file: file, playback: model.playback, showsBackdrop: false, verticalPadding: 0)
+                        .padding(5)
                         .frame(height: size)
                         .overlay(alignment: .topLeading) { badges }
                         .overlay(alignment: .topTrailing) {
@@ -380,8 +381,12 @@ private struct GalleryTile: View {
                             }
                         }
                         .overlay {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(.primary.opacity(0.06), lineWidth: 0.5)
+                        }
+                        .overlay {
                             if targeted || selected {
-                                RoundedRectangle(cornerRadius: 11).stroke(.tint, lineWidth: 2)
+                                RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.tint, lineWidth: 2)
                             }
                         }
                 }
