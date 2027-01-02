@@ -41,7 +41,7 @@ final class PickerPanel: NSPanel {
         hasShadow = false
         animationBehavior = .utilityWindow
         title = "MojiDeck"
-        let screen = NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main
+        let screen = Self.screen(for: anchor)
         let height = Self.panelHeight(visibleHeight: screen?.visibleFrame.height ?? 800)
         let host = NSHostingView(rootView: PickerView(model: model, persistent: persistent, height: height, send: submit, openSettings: openSettings,
             pickFiles: pickFiles, importFiles: { urls in
@@ -55,7 +55,7 @@ final class PickerPanel: NSPanel {
     }
 
     func present(at point: NSPoint, caret: NSRect? = nil) {
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main {
+        if let screen = Self.screen(for: point, caret: caret) {
             let origin = Self.origin(at: point, size: surfaceFrame.size, visible: screen.visibleFrame, caret: caret)
             let inset = PanelGeometry.shadowInset
             let scale = screen.backingScaleFactor
@@ -68,19 +68,78 @@ final class PickerPanel: NSPanel {
         makeKeyAndOrderFront(nil)
     }
 
-    static func origin(at point: NSPoint, size: NSSize, visible: NSRect, caret: NSRect? = nil) -> NSPoint {
-        let bounds = visible.insetBy(dx: 8, dy: 8)
-        var x = point.x - size.width / 2
-        let below = (caret?.minY ?? point.y) - size.height - 10
-        let above = (caret?.maxY ?? point.y) + 10
-        var y = below < bounds.minY ? above : below
-        if let caret, below < bounds.minY, above + size.height > bounds.maxY {
-            // Neither side fits vertically. Keep the insertion point visible beside the panel.
-            x = caret.maxX + 10 + size.width <= bounds.maxX ? caret.maxX + 10 : caret.minX - size.width - 10
-            y = point.y - size.height / 2
+    static let caretGap: CGFloat = 7
+    static let mouseOffset: CGFloat = 10
+    static let screenMargin: CGFloat = 12
+
+    // Prefer the screen containing the caret (largest overlap for a caret crossing displays),
+    // then the screen under the pointer, then the nearest screen as a last resort.
+    static func screen(for point: NSPoint, caret: NSRect? = nil) -> NSScreen? {
+        let screens = NSScreen.screens
+        if let caret {
+            let best = screens.max { lhs, rhs in
+                overlapArea(lhs.frame, caret) < overlapArea(rhs.frame, caret)
+            }
+            if let best, overlapArea(best.frame, caret) > 0 { return best }
         }
-        return NSPoint(x: max(bounds.minX, min(x, bounds.maxX - size.width)),
-                       y: max(bounds.minY, min(y, bounds.maxY - size.height)))
+        if let containing = screens.first(where: { $0.frame.contains(point) }) { return containing }
+        if let nearest = screens.min(by: {
+            distanceSquared(from: point, to: $0.frame) < distanceSquared(from: point, to: $1.frame)
+        }) { return nearest }
+        return NSScreen.main
+    }
+
+    private static func overlapArea(_ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
+        let intersection = lhs.intersection(rhs)
+        guard !intersection.isNull, !intersection.isEmpty else { return 0 }
+        return intersection.width * intersection.height
+    }
+
+    private static func distanceSquared(from point: NSPoint, to rect: CGRect) -> CGFloat {
+        let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
+        let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
+        return dx * dx + dy * dy
+    }
+
+    /// `caret` is an AppKit-coordinate insertion rectangle. Caret placement wins; when it is
+    /// absent the panel opens 10pt below-right of the pointer instead of covering it.
+    static func origin(at point: NSPoint, size: NSSize, visible: NSRect, caret: NSRect? = nil) -> NSPoint {
+        let bounds = visible.insetBy(dx: screenMargin, dy: screenMargin)
+        func clamp(_ value: CGFloat, _ lower: CGFloat, _ upper: CGFloat) -> CGFloat {
+            guard upper >= lower else { return lower }
+            return max(lower, min(upper, value))
+        }
+        let maxX = bounds.maxX - size.width
+        let maxY = bounds.maxY - size.height
+        if let caret {
+            let centeredX = caret.midX - size.width / 2
+            let below = caret.minY - caretGap - size.height
+            let above = caret.maxY + caretGap
+            if below >= bounds.minY {
+                return NSPoint(x: clamp(centeredX, bounds.minX, maxX),
+                               y: clamp(below, bounds.minY, maxY))
+            }
+            if above + size.height <= bounds.maxY {
+                return NSPoint(x: clamp(centeredX, bounds.minX, maxX),
+                               y: clamp(above, bounds.minY, maxY))
+            }
+            // Neither side has enough vertical room: keep the caret visible beside the panel.
+            let right = caret.maxX + caretGap
+            let left = caret.minX - caretGap - size.width
+            let sideX: CGFloat
+            if right <= maxX { sideX = right }
+            else if left >= bounds.minX { sideX = left }
+            else { sideX = centeredX }
+            let sideY = point.y - size.height / 2
+            return NSPoint(x: clamp(sideX, bounds.minX, maxX),
+                           y: clamp(sideY, bounds.minY, maxY))
+        }
+        var x = point.x + mouseOffset
+        var y = point.y - size.height - mouseOffset
+        if y < bounds.minY { y = point.y + mouseOffset }
+        x = clamp(x, bounds.minX, maxX)
+        y = clamp(y, bounds.minY, maxY)
+        return NSPoint(x: x, y: y)
     }
 
     func dismiss() {

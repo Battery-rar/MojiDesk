@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 enum MediaScope: Hashable, Sendable {
-    case all, favorites, pinned, ungrouped, duplicates, trash, group(String), tag(String)
+    case all, pinned, ungrouped, duplicates, trash, group(String), tag(String)
 
     var acceptsImports: Bool {
         switch self {
@@ -16,7 +16,6 @@ enum MediaScope: Hashable, Sendable {
     var label: String {
         switch self {
         case .all: "全部图片"
-        case .favorites: "收藏"
         case .pinned: "置顶"
         case .ungrouped: "未分组"
         case .duplicates: "重复文件"
@@ -29,7 +28,6 @@ enum MediaScope: Hashable, Sendable {
     var symbol: String {
         switch self {
         case .all: "photo.stack"
-        case .favorites: "heart"
         case .pinned: "pin"
         case .ungrouped: "tray"
         case .duplicates: "square.on.square"
@@ -92,7 +90,7 @@ struct LibraryIndex: Sendable {
 }
 
 enum BatchEdit: Sendable {
-    case favorite(Bool), pin(Bool), trash(Bool)
+    case pin(Bool), trash(Bool)
     case tags([String], remove: Bool)
     case add(String, movingFrom: String? = nil), remove(String)
 }
@@ -276,7 +274,7 @@ extension LibraryStore {
         let db = try database()
         var result = LibraryIndex()
         try db.run("""
-            SELECT count(*),coalesce(sum(i.favorite),0),coalesce(sum(i.pinned),0),
+            SELECT count(*),coalesce(sum(i.pinned),0),
               sum(NOT EXISTS(SELECT 1 FROM memberships WHERE item_id=i.id AND group_id!='media')),
               (SELECT count(*) FROM (SELECT sha256 FROM media WHERE trashed_at IS NULL
                 GROUP BY sha256 HAVING count(*) > 1)),
@@ -284,8 +282,8 @@ extension LibraryStore {
               (SELECT count(*) FROM memberships WHERE group_id='kaomoji')
             FROM items i JOIN media m ON i.id=m.item_id WHERE m.trashed_at IS NULL
             """) { row in
-            result.kaomojiCount = Int(sqlite3_column_int64(row, 6))
-            let scopes: [MediaScope] = [.all, .favorites, .pinned, .ungrouped, .duplicates, .trash]
+            result.kaomojiCount = Int(sqlite3_column_int64(row, 5))
+            let scopes: [MediaScope] = [.all, .pinned, .ungrouped, .duplicates, .trash]
             for (index, scope) in scopes.enumerated() { result.counts[scope] = Int(sqlite3_column_int64(row, Int32(index))) }
         }
         try db.run("""
@@ -494,8 +492,6 @@ extension LibraryStore {
                 guard try !db.strings("SELECT item_id FROM media WHERE item_id=?", [id]).isEmpty
                 else { throw LibraryIssue.missing }
                 switch operation {
-                case .favorite(let on):
-                    try db.run("UPDATE items SET favorite=? WHERE id=?", [on ? "1" : "0", id])
                 case .pin(let on):
                     try db.run("UPDATE items SET pinned=? WHERE id=?", [on ? "1" : "0", id])
                 case .trash(let on):

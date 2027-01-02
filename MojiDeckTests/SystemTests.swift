@@ -371,7 +371,6 @@ final class SystemTests: XCTestCase {
         let page = try await f.store.testSnapshot()
         let ids = Set(page.entries.prefix(3).map(\.id))
         try await f.store.edit(ids, .pin(true))
-        try await f.store.edit(ids, .favorite(true))
         try await f.store.edit(ids, .tags(["开心","周末"], remove: false))
         let model = GalleryModel(store: f.store, imports: ImportSession())
         let windows = AppWindows(autosaveName: nil)
@@ -654,8 +653,8 @@ final class SystemTests: XCTestCase {
         _ = try await f.store.importFile(otherCopy)
         let snapshot = try await f.store.testSnapshot(scope: .all)
         let first = try XCTUnwrap(snapshot.entries.first)
-        try await f.store.edit([first.id], .tags(["收藏组"], remove: false))
-        try await f.store.edit([first.id], .favorite(true))
+        try await f.store.edit([first.id], .tags(["标签组"], remove: false))
+        try await f.store.edit([first.id], .pin(true))
 
         let model = GalleryModel(store: f.store, imports: ImportSession())
         let windows = AppWindows(autosaveName: nil)

@@ -260,7 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         closePanel()
         let alert = NSAlert()
         alert.messageText = report.summary
-        alert.informativeText = "相同内容的图片会保留为独立副本并共享同一物理文件；可在「重复文件」中合并角色、标签、收藏和置顶后清理副本。"
+        alert.informativeText = "相同内容的图片会保留为独立副本并共享同一物理文件；可在「重复文件」中合并角色、标签和置顶后清理副本。"
         if !report.failures.isEmpty {
             let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 390, height: 150))
             let text = NSTextView(frame: scroll.bounds)

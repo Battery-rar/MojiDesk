@@ -48,19 +48,19 @@ struct MediaRanking {
             guard let value = sqlite3_column_text(row, column) else { return "" }
             return String(cString: value)
         }
-        let keys = [string(4), string(5), "图库"] + [string(6), string(7)].flatMap {
+        let keys = [string(3), string(4), "图库"] + [string(5), string(6)].flatMap {
             $0.split(separator: "\n").map(String.init)
         }
-        let lexical = query.lexical(keys: keys, ocr: string(8))
+        let lexical = query.lexical(keys: keys, ocr: string(7))
         var similarity = 0.0
-        if let vector, sqlite3_column_bytes(row, 9) == CLIPVector.byteCount,
-           let source = sqlite3_column_blob(row, 9) {
+        if let vector, sqlite3_column_bytes(row, 8) == CLIPVector.byteCount,
+           let source = sqlite3_column_blob(row, 8) {
             scratch.withUnsafeMutableBytes { $0.copyMemory(from: UnsafeRawBufferPointer(start: source, count: $0.count)) }
             let dot = vDSP.dot(vector, scratch)
             if dot.isFinite { similarity = min(1, max(0, Double(dot))) }
         }
         var hit = reference
-        let usage = SearchQuery.usage(Int(sqlite3_column_int64(row, 10)))
+        let usage = SearchQuery.usage(Int(sqlite3_column_int64(row, 9)))
         if let lexical {
             hit.score = lexical + usage + min(12, max(0, similarity - 0.30) * 80)
             matches.append(hit)

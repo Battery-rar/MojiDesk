@@ -8,7 +8,7 @@
 
 | 表 | 字段 | 约束与用途 |
 | --- | --- | --- |
-| `items` | `id, kind, content, aliases, favorite, pinned` | 主键 id。内置文本使用固定的 `builtin:` 加原文。kind 支持 emoji、kaomoji、gif、png、jpeg，v1 只读写前两种。收藏和置顶列预留给管理窗口 |
+| `items` | `id, kind, content, aliases, pinned` | 主键 id。内置文本使用固定的 `builtin:` 加原文。kind 支持 emoji、kaomoji、gif、png、jpeg，v1 只读写前两种。置顶列预留给管理窗口；旧的 `favorite` 列在 v7 迁移中合并到 `pinned` 后移除 |
 | `groups` | `id, title, icon, position, builtin` | 稳定 ID 与展示名分离，内置组使用 SF Symbol 名。最近使用为派生视图 |
 | `memberships` | `group_id, item_id, position` | 复合主键，两侧外键级联删除关联。同一条目在不同分类可独立排序，删除分类不删条目 |
 | `usage` | `item_id, use_count, last_used` | 条目外键兼主键，复制完成或按键已投递时原子累加，时间取最大值 |
@@ -57,7 +57,7 @@
 
 - AppWindows 使用 fullSizeContentView、透明标题栏与隐藏的标题，保留系统窗口按钮。图库和设置共用 WindowSidebar，macOS 26 以上使用 glassEffect，降低透明度时使用实色。侧栏按当前分类高亮，关闭独立的矩形焦点装饰。
 - 快速面板的标签按最近、Emoji、颜文字、用户角色及其他图库筛选排序。角色可带封面或自定义图标。默认 440 × 582 点，小屏按可见区域限高。搜索和最近使用均不再截断到 60 项。
-- LibraryStore.mediaIndex 只读取匹配项的 ID、收藏、置顶和最近使用时间。两种网格以 ID 保持滚动位置和多选，MediaBatch 在任一格进入可见范围时异步读取最多 36 条详情，最后一格离开时取消任务并清空详情。MediaTile 单独释放离屏图像并停止动图。NSCache 仍按预算保留可重用缩略图。全选操作覆盖当前筛选结果。
+- LibraryStore.mediaIndex 只读取匹配项的 ID、置顶和最近使用时间。两种网格以 ID 保持滚动位置和多选，MediaBatch 在任一格进入可见范围时异步读取最多 36 条详情，最后一格离开时取消任务并清空详情。MediaTile 单独释放离屏图像并停止动图。NSCache 仍按预算保留可重用缩略图。全选操作覆盖当前筛选结果。
 - 集成测试在临时图库中创建 320 张图片，分到两个角色组，验证 Tab、跨原有 60 项边界移动、往返滚动、切换分组、跨批多选及离屏回收。
 
 ## Phase 4 · 本地 OCR、图文向量与混合检索，已实现
@@ -106,7 +106,7 @@
 
 - 删除 `GalleryView` 中自绘的主内容 `HStack` 伪工具栏及手工灰色胶囊底，改用 SwiftUI 原生 `.toolbar` + `.navigationTitle` + `.toolbarBackground(.hidden, for: .windowToolbar)`。`AppWindows.makeWindow` 修复了工具栏安装顺序：必须在设置 `contentViewController` 之前创建 `NSToolbar`，否则首次显示时 SwiftUI 的 `.toolbar` 内容不会写入空 `NSToolbar`，直到下一次状态更新才出现；同时将标题可见性改回 `.visible`。
 - 原生标题需与内容区左侧对齐：`ToolbarItem(placement: .navigation)` 放入一个与侧边栏等宽的透明 leading spacer（macOS 26 使用 `.sharedBackgroundVisibility(.hidden)` 隐藏其背景），标题仍由 `.navigationTitle(navigationTitle)` 原生渲染，图库标题动态取 `model.title`（角色/标签/范围名），其他页面取页面标题。
-- 右侧控件全部改为原生 `ToolbarItem` / `ToolbarItemGroup`：常规状态为剪贴板 + 导入图片组合胶囊；选中状态为收藏、置顶、分组菜单、标签、移到最近删除/永久删除、取消选择组合；搜索框为独立 `ToolbarItem`，与操作组之间用 macOS 26 的 `ToolbarSpacer(.fixed)` 拆成独立玻璃胶囊。macOS 26 原生工具栏自动为这些项目合成 Liquid Glass 材质、圆角胶囊、边缘高光与阴影，不再手写 `.background(.primary.opacity(...), in: .capsule)`。
+- 右侧控件全部改为原生 `ToolbarItem` / `ToolbarItemGroup`：常规状态为剪贴板 + 导入图片组合胶囊；选中状态为置顶、分组菜单、标签、移到最近删除/永久删除、取消选择组合；搜索框为独立 `ToolbarItem`，与操作组之间用 macOS 26 的 `ToolbarSpacer(.fixed)` 拆成独立玻璃胶囊。macOS 26 原生工具栏自动为这些项目合成 Liquid Glass 材质、圆角胶囊、边缘高光与阴影，不再手写 `.background(.primary.opacity(...), in: .capsule)`。
 - 页面去重标题：Dashboard/Kaomoji/Settings 移除内容区内重复的大标题，统一使用原生窗口标题；`LiquidLayout.contentTop` 调整为 72pt 作为滚动内容初始留白，`GalleryView` 根视图继续 `.ignoresSafeArea(.container, edges: .top)`，网格/重复文件 ScrollView 的初始 padding 写在滚动内容内部，因此初始内容位于工具栏下方，向上滚动时图片直接穿过原生玻璃工具栏胶囊下方。
 - 侧边栏顶部改为真正的半透明渐进模糊层：`SidebarTopFade` 从 `.ultraThinMaterial` 固定高度矩形改为 `NSVisualEffectView`（`.underWindowBackground` + `.withinWindow`）配合 `CAGradientLayer` 透明度渐变蒙版，位于原生红绿灯下方、滚动内容上方；顶部安全留白收窄为 44pt，滚动时内容穿过模糊层并在按钮下方淡出，不再形成固定灰块。
 - 分组拖拽使用的自定义 UTI 改为动态 `UTType("local.mojideck.sidebar-group")`，消除未在 Info.plist 声明 exported/imported type 的系统警告。
@@ -121,10 +121,10 @@
 
 ### v0.6.0 · 原生图库工具栏、标签体系与重复/软删除重构
 
-- 图库顶部请求栏改为 Finder 风格胶囊工具组：常规显示搜索、剪贴板导入和导入图片；选中图片后切换为收藏、置顶、分组菜单、标签、移到最近删除和取消选择，底部大卡片移除，只保留一行状态栏（全选/已选数量与缩略图滑块）。侧栏新增可折叠的标签分组，支持点击筛选和右键重命名/改颜色/删除。
+- 图库顶部请求栏改为 Finder 风格胶囊工具组：常规显示搜索、剪贴板导入和导入图片；选中图片后切换为置顶、分组菜单、标签、移到最近删除和取消选择，底部大卡片移除，只保留一行状态栏（全选/已选数量与缩略图滑块）。侧栏新增可折叠的标签分组，支持点击筛选和右键重命名/改颜色/删除。
 - 新增 SQLite v5 标签表 `tags(name, color, position)` 与标签管理弹窗 TagEditorView，支持搜索/回车创建、颜色圆点、勾选与 mixed 状态、关闭自动保存；旧标签由 v4→v5 迁移回填。
 - 修复“重复文件移入最近删除后原角色分组图片消失”的根因：旧实现用 `media.sha256 UNIQUE` 把同一内容的多次导入压缩为同一条 `items/media` 记录，`duplicates` 表只存文件名日志，因此对该记录执行 `trashed_at` 会把角色分组中的唯一图片一起隐藏。新模型为每次导入创建独立 UUID 的记录，`media.sha256` 不再唯一，重复记录通过 `items.content` 共享一个物理文件；`items` 删除、`media.trashed_at` 更新始终按 `item_id` 进行，从不按 hash 操作。
-- SQLite v6 迁移重建 `media` 表（`sha256` 改为普通索引），并把旧 `duplicates` 日志物化为共享物理文件的独立记录。新增 `LibraryStore.duplicateGroups()` 按 hash 分组读取，默认保留项按最高分辨率、最大字节数、最早导入排序；`DuplicatesView` 分组展示保留/重复副本、支持覆盖保留项、单组与顶部批量合并。合并先把副本的 memberships、tags、收藏、置顶和分组封面合并到保留项，再仅按副本 ID 设置 `trashed_at`；仅剩 1 条活跃记录时自然退出重复视图。选中整组删除时弹出确认并至少保留 1 张。
+- SQLite v6 迁移重建 `media` 表（`sha256` 改为普通索引），并把旧 `duplicates` 日志物化为共享物理文件的独立记录。新增 `LibraryStore.duplicateGroups()` 按 hash 分组读取，默认保留项按最高分辨率、最大字节数、最早导入排序；`DuplicatesView` 分组展示保留/重复副本、支持覆盖保留项、单组与顶部批量合并。合并先把副本的 memberships、tags、置顶和分组封面合并到保留项，再仅按副本 ID 设置 `trashed_at`；仅剩 1 条活跃记录时自然退出重复视图。选中整组删除时弹出确认并至少保留 1 张。
 - 永久删除改为按 ID 删除记录，并在事务内检查 `items.content` 共享文件名引用计数；只有没有任何记录引用该物理文件时才移入 `.PendingDeletion` 校验并删除，缓存按实际移除的 hash 清理。启动恢复逻辑按共享文件名查引用，避免误删仍被引用的文件。`ImportSession` 的重复统计与导入报告文案同步更新。
 
 ## Phase 5 · 自定义快捷键、可选接管与发布验证

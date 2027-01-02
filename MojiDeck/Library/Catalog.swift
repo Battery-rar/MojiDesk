@@ -35,7 +35,6 @@ struct DeckItem: Identifiable, Equatable, Sendable {
     let text: String
     let aliases: String
     var media: MediaFile?
-    var favorite = false
     var pinned = false
     var tags: [String] = []
     var duplicateCount = 0

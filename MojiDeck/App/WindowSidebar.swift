@@ -50,15 +50,21 @@ struct LiquidGlassSurface<S: InsettableShape>: View {
         }
         .overlay {
             if showsBorder {
-                shape.strokeBorder(
-                    LinearGradient(colors: [
-                        Color.white.opacity(scheme == .dark ? 0.28 : 0.72),
-                        Color.white.opacity(scheme == .dark ? 0.08 : 0.22),
-                        Color.white.opacity(0.04)
-                    ], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 1
-                )
-                .allowsHitTesting(false)
+                if scheme == .dark {
+                    // Keep dark glass crisp with a hairline instead of a white fog gradient.
+                    shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                } else {
+                    shape.strokeBorder(
+                        LinearGradient(colors: [
+                            Color.white.opacity(0.65),
+                            Color.white.opacity(0.18),
+                            Color.white.opacity(0.03)
+                        ], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+                }
             }
         }
     }
@@ -100,6 +106,7 @@ struct SidebarBackdrop: View {
 // without a hard horizontal cut.
 struct TopScrollEdgeEffect: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         GeometryReader { proxy in
@@ -109,19 +116,26 @@ struct TopScrollEdgeEffect: View {
                 } else {
                     #if compiler(>=6.2)
                     if #available(macOS 26, *) {
+                        // Clear glass keeps the scroll blur without a milky white band in dark mode.
                         Color.clear
-                            .glassEffect(.regular, in: Rectangle())
+                            .glassEffect(.clear, in: Rectangle())
                             .frame(width: proxy.size.width + 96, height: proxy.size.height + 96)
                             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
                             .clipped()
-                        LinearGradient(colors: [Color(nsColor: .windowBackgroundColor).opacity(0.18), .clear],
-                                       startPoint: .top, endPoint: .bottom)
                     } else {
                         Color(nsColor: .windowBackgroundColor).opacity(0.72)
                     }
                     #else
                     Color(nsColor: .windowBackgroundColor).opacity(0.72)
                     #endif
+                    LinearGradient(
+                        colors: [
+                            Color(nsColor: .windowBackgroundColor)
+                                .opacity(colorScheme == .dark ? 0.58 : 0.38),
+                            .clear
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
                 }
             }
             .mask(
@@ -143,6 +157,7 @@ struct TopScrollEdgeEffect: View {
 // remains on top. The bar stays edge-to-edge at its original height.
 struct BottomStatusBarBackdrop: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         GeometryReader { proxy in
@@ -172,7 +187,7 @@ struct BottomStatusBarBackdrop: View {
             HStack(spacing: 0) {
                 Color.clear.frame(width: LiquidLayout.sidebarWidth)
                 Rectangle()
-                    .fill(Color.primary.opacity(0.08))
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08))
                     .frame(height: 0.5)
             }
         }
@@ -185,6 +200,8 @@ struct BottomStatusBarBackdrop: View {
 // that is strongest at the top edge and reaches fully transparent before reaching the
 // first resting row.
 struct SidebarTopFade: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         GeometryReader { proxy in
             ZStack {
@@ -202,9 +219,12 @@ struct SidebarTopFade: View {
                 fallback
                 #endif
                 LinearGradient(stops: [
-                    .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.80), location: 0),
-                    .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.58), location: 0.32),
-                    .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.22), location: 0.64),
+                    .init(color: Color(nsColor: .windowBackgroundColor)
+                        .opacity(colorScheme == .dark ? 0.56 : 0.80), location: 0),
+                    .init(color: Color(nsColor: .windowBackgroundColor)
+                        .opacity(colorScheme == .dark ? 0.32 : 0.58), location: 0.32),
+                    .init(color: Color(nsColor: .windowBackgroundColor)
+                        .opacity(colorScheme == .dark ? 0.10 : 0.22), location: 0.64),
                     .init(color: .clear, location: 1)
                 ], startPoint: .top, endPoint: .bottom)
             }
@@ -222,7 +242,8 @@ struct SidebarTopFade: View {
 
     private var fallback: some View {
         LinearGradient(
-            colors: [Color(nsColor: .windowBackgroundColor).opacity(0.55), .clear],
+            colors: [Color(nsColor: .windowBackgroundColor)
+                .opacity(colorScheme == .dark ? 0.40 : 0.55), .clear],
             startPoint: .top, endPoint: .bottom
         )
         .allowsHitTesting(false)
@@ -235,6 +256,7 @@ struct SidebarTopFade: View {
 // ScrollView can extend under SidebarTopFade.
 struct WindowSidebar: ViewModifier {
     let width: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         content
@@ -245,7 +267,7 @@ struct WindowSidebar: ViewModifier {
             }
             .overlay(alignment: .trailing) {
                 Rectangle()
-                    .fill(Color.primary.opacity(0.08))
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08))
                     .frame(width: 0.5)
                     .allowsHitTesting(false)
             }

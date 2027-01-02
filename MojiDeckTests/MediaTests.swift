@@ -82,7 +82,7 @@ final class MediaTests: XCTestCase {
             CREATE TABLE memberships(group_id TEXT, item_id TEXT, position INTEGER, PRIMARY KEY(group_id,item_id));
             CREATE TABLE usage(item_id TEXT PRIMARY KEY, use_count INTEGER, last_used REAL);
             INSERT INTO groups VALUES ('faces','笑脸','face.smiling',1,1);
-            INSERT INTO items VALUES ('builtin:😀','emoji','😀','开心',0,0);
+            INSERT INTO items VALUES ('builtin:😀','emoji','😀','开心',1,0);
             INSERT INTO memberships VALUES ('faces','builtin:😀',0);
             INSERT INTO usage VALUES ('builtin:😀',13,23);
             PRAGMA user_version = 1;
@@ -91,6 +91,17 @@ final class MediaTests: XCTestCase {
         sqlite3_close(handle)
         let snapshot = try await f.store.load()
         XCTAssertEqual(snapshot.usage["builtin:😀"]?.count, 13)
+        let migrated = try Database(url: f.database)
+        var columns: [String] = []
+        try migrated.run("PRAGMA table_info(items)") {
+            columns.append(String(cString: sqlite3_column_text($0, 1)))
+        }
+        XCTAssertFalse(columns.contains("favorite"))
+        var migratedPinned = 0
+        try migrated.run("SELECT pinned FROM items WHERE id='builtin:😀'") {
+            migratedPinned = Int(sqlite3_column_int($0, 0))
+        }
+        XCTAssertEqual(migratedPinned, 1)
         let image = try await f.imported(.png)
         let reopened = LibraryStore(url: f.database)
         let page = try await reopened.testSnapshot()

@@ -122,6 +122,44 @@ final class OutputTests: XCTestCase {
         }
     }
 
+    func testPickerPlacementPrioritizesCaretThenMouseWithEdgeFlipAndClamp() {
+        let visible = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let size = CGSize(width: 440, height: 300)
+        let caret = CGRect(x: 500, y: 400, width: 1, height: 20)
+        let below = PickerPanel.origin(at: CGPoint(x: caret.midX, y: caret.midY),
+                                       size: size, visible: visible, caret: caret)
+        XCTAssertEqual(below.y, caret.minY - PickerPanel.caretGap - size.height, accuracy: 0.001)
+        XCTAssertEqual(below.x, caret.midX - size.width / 2, accuracy: 0.001)
+
+        // Near the bottom, the panel flips above the caret instead of leaving the screen.
+        let lowCaret = CGRect(x: 500, y: 100, width: 1, height: 20)
+        let above = PickerPanel.origin(at: CGPoint(x: lowCaret.midX, y: lowCaret.midY),
+                                       size: size, visible: visible, caret: lowCaret)
+        XCTAssertEqual(above.y, lowCaret.maxY + PickerPanel.caretGap, accuracy: 0.001)
+
+        // Mouse fallback opens 10pt below-right of the pointer.
+        let mouse = CGPoint(x: 100, y: 500)
+        let nearMouse = PickerPanel.origin(at: mouse, size: size, visible: visible)
+        XCTAssertEqual(nearMouse.x, mouse.x + PickerPanel.mouseOffset, accuracy: 0.001)
+        XCTAssertEqual(nearMouse.y, mouse.y - PickerPanel.mouseOffset - size.height, accuracy: 0.001)
+
+        // Mouse fallback flips above the pointer when the bottom would overflow.
+        let lowMouse = CGPoint(x: 100, y: 100)
+        let flipped = PickerPanel.origin(at: lowMouse, size: size, visible: visible)
+        XCTAssertEqual(flipped.y, lowMouse.y + PickerPanel.mouseOffset, accuracy: 0.001)
+
+        // Right edge keeps the 12pt margin by shifting left.
+        let rightMouse = CGPoint(x: 990, y: 500)
+        let clamped = PickerPanel.origin(at: rightMouse, size: size, visible: visible)
+        XCTAssertEqual(clamped.x + size.width, visible.maxX - PickerPanel.screenMargin, accuracy: 0.001)
+
+        // Invalid/zero/out-of-bounds AX rects are rejected before AppKit conversion.
+        let primary = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        XCTAssertNil(CaretPosition.appKitRect(CGRect(x: 0, y: 0, width: 1, height: 20), screens: [primary]))
+        XCTAssertNil(CaretPosition.appKitRect(CGRect(x: 5000, y: 20, width: 1, height: 20), screens: [primary]))
+        XCTAssertNil(CaretPosition.appKitRect(CGRect(x: 500, y: 20, width: 1, height: 0), screens: [primary]))
+    }
+
     func testPermanentDeletionCleansManagedCopyAndAllowsReimport() async throws {
         let f = try MediaFixture(self)
         let cache = ThumbnailCache(directory: f.folder.appendingPathComponent("cache"))
