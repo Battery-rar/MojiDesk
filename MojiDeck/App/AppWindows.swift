@@ -1,7 +1,9 @@
 import SwiftUI
+import Carbon.HIToolbox
 
 enum MainPage: String {
     case gallery = "图库管理"
+    case kaomoji = "颜文字"
     case settings = "设置"
     case about = "关于 MojiDeck"
 }
@@ -12,15 +14,24 @@ final class LibraryWindow: NSWindow {
     weak var gallery: GalleryModel?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, gallery?.page == .kaomoji, attachedSheet == nil,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command],
+           [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)),
+           (firstResponder as? NSTextInputClient)?.hasMarkedText() != true {
+            if !event.isARepeat, let gallery, !gallery.draft.isEmpty {
+                Task { await gallery.saveDraft() }
+            }
+            return true
+        }
         if event.type == .keyDown,
            event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command],
-           event.charactersIgnoringModifiers?.lowercased() == "v", gallery?.canImport == true,
+           event.charactersIgnoringModifiers?.lowercased() == "v", gallery?.canPaste == true,
            attachedSheet == nil {
-            if let editor = firstResponder as? NSTextView, editor.hasMarkedText() ||
+            if let editor = firstResponder as? NSTextView, gallery?.page == .kaomoji || editor.hasMarkedText() ||
                 NSPasteboard.general.types?.contains(.string) == true {
                 return super.performKeyEquivalent(with: event)
             }
-            gallery?.pasteImages(from: .general)
+            gallery?.paste(from: .general)
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -28,11 +39,11 @@ final class LibraryWindow: NSWindow {
 
     @objc func paste(_ sender: Any?) {
         guard firstResponder as? NSTextView == nil else { return }
-        gallery?.pasteImages(from: .general)
+        gallery?.paste(from: .general)
     }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(paste(_:)) { return gallery?.canImport == true }
+        if item.action == #selector(paste(_:)) { return gallery?.canPaste == true }
         return super.validateUserInterfaceItem(item)
     }
 }

@@ -83,9 +83,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let target = NSWorkspace.shared.frontmostApplication
         let openingGallery = imports.running
-        let point = NSEvent.mouseLocation
+        let mouse = NSEvent.mouseLocation
+        let pid = target?.processIdentifier
         loading = Task { [weak self] in
             guard let self else { return }
+            async let bounds = CaretPosition.lookup(pid: pid)
             if model == nil {
                 let snapshot: LibrarySnapshot
                 do {
@@ -101,20 +103,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let model, target?.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier
             else { loading = nil; return }
             if let summary = try? await store.libraryIndex() { model.updateGroups(summary.groups) }
+            let caret = CaretPosition.appKitRect(await bounds, screens: NSScreen.screens.map(\.frame))
+            let point = caret.map { NSPoint(x: $0.midX, y: $0.midY) } ?? mouse
             guard !Task.isCancelled else { return }
             loading = nil
             guard target?.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
             model.choose(openingGallery ? .images(.all) : model.tab)
-            let picker = PickerPanel(model: model, persistent: persistent,
+            let picker = PickerPanel(model: model, persistent: persistent, anchor: point,
                 pickFiles: { [weak self] in self?.chooseFiles() },
                 importImages: { [weak self] in self?.beginImport($0, groupID: $1) ?? false },
                 showReport: { [weak self] in self?.showImportReport() }) {
                 [weak self] item, copyOnly in
-                self?.send(item, to: copyOnly ? nil : target)
+                self?.send(item, to: target, copyOnly: copyOnly)
             } openSettings: { [weak self] in self?.openSettings() }
             picker.onDismiss = { [weak self] in self?.panel = nil }
             panel = picker
-            picker.present(at: point)
+            picker.present(at: point, caret: caret)
         }
     }
 
@@ -125,19 +129,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel = nil
     }
 
-    private func send(_ item: DeckItem, to target: NSRunningApplication?) {
+    private func send(_ item: DeckItem, to target: NSRunningApplication?, copyOnly: Bool) {
         guard panel?.isVisible == true else { return }
         let initialChange = NSPasteboard.general.changeCount
+        let forceGIF = item.media != nil && GIFPolicy.enabled(for: target?.bundleIdentifier, defaults: defaults)
         let mode = defaults.string(forKey: "imageSendMode").flatMap(SendMode.init(rawValue:)) ?? .automatic
         closePanel()
         // Let AppKit return key status to the document before delivering the paste chord.
         Task {
             let payload: MediaPayload?
             do {
-                if let media = item.media { payload = try await MediaPayload.prepare(media, mode: mode) }
+                if let media = item.media { payload = try await MediaPayload.prepare(media, mode: mode, forceGIF: forceGIF) }
                 else { payload = nil }
             } catch {
-                flash("无法读取图片，请重新导入或尝试文件模式", error: true)
+                flash(forceGIF ? "无法生成 GIF，请检查原图或调整转换规则" : "无法读取图片，请重新导入或尝试文件模式", error: true)
                 return
             }
             try? await Task.sleep(for: .milliseconds(70))
@@ -145,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 flash("剪贴板已变化，已取消发送", error: true)
                 return
             }
-            let destination = panel?.isVisible == true ? nil : target
+            let destination = copyOnly || panel?.isVisible == true ? nil : target
             let restore = defaults.bool(forKey: "restoreClipboard")
             let outcome = if let payload {
                 paste.send(payload, target: destination, restore: restore)
@@ -218,6 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         closePanel()
         windows.show(page) {
             let gallery = GalleryModel(store: store, imports: imports)
+            gallery.onKaomojiImport = { [weak self] in self?.model?.addKaomoji($0) }
             gallery.onChange = { [weak self] in
                 self?.indexing.wake()
                 self?.refreshPicker()

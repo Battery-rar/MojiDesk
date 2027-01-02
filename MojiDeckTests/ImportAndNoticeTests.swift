@@ -151,13 +151,13 @@ final class ImportAndNoticeTests: XCTestCase {
 
     func testInvalidDraftStaysEditableWithoutPartialInsert() async throws {
         let f = try MediaFixture(self)
-        let picker = PickerModel(library: try await f.store.load(), store: f.store)
-        picker.choose(.kaomoji)
+        let gallery = GalleryModel(store: f.store, imports: ImportSession())
+        gallery.page = .kaomoji
         let text = "(=ﾟωﾟ)ﾉ\n" + String(repeating: "a", count: 129)
-        picker.draft = text
-        await picker.saveDraft()
-        XCTAssertEqual(picker.draft, text)
-        XCTAssertNotNil(picker.draftMessage)
+        gallery.draft = text
+        await gallery.saveDraft()
+        XCTAssertEqual(gallery.draft, text)
+        XCTAssertNotNil(gallery.draftMessage)
         let loaded = try await f.store.load()
         XCTAssertEqual(loaded.entries, Catalog.entries)
         XCTAssertThrowsError(try KaomojiImport.parse(" \r\n  "))

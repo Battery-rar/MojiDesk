@@ -43,6 +43,15 @@ actor ThumbnailCache {
         }
     }
 
+    func evict(_ hashes: Set<String>) {
+        let canUnlink = (try? FileManager.default.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType) == .typeDirectory
+        for hash in hashes where hash.count == 64 && hash.allSatisfy(\.isHexDigit) {
+            let key = hash + "-160"
+            memory.removeObject(forKey: key as NSString)
+            if canUnlink { _ = unlink(directory.appendingPathComponent(key + ".png").path) }
+        }
+    }
+
     func clearMemory() { memory.removeAllObjects() }
 
     private func ownedFiles() throws -> [URL] {

@@ -100,7 +100,7 @@ struct PickerTabs: View {
         } label: {
             HStack(spacing: 4) {
                 if let group {
-                    GroupIcon(group: group).tint(active ? .white : .accentColor).frame(width: 21, height: 21)
+                    GroupIcon(group: group).frame(width: 21, height: 21)
                 } else if !compact {
                     Image(systemName: tab.icon)
                         .symbolVariant(tab == .images(.pinned) ? .fill : .none)

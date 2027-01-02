@@ -293,6 +293,10 @@ final class SystemTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertEqual(model.results.count, 19)
         try attachPanel(panel, name: "Media")
+        model.imports.clearReport()
+        model.updateGroups([RoleGroup(id: "cat", title: "猫咪", icon: "cat.fill")])
+        try await Task.sleep(for: .milliseconds(250))
+        try attachPanel(panel, name: "MediaGIF")
         model.query = "grid-16"
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(model.results.compactMap { $0.item?.name }, ["grid-16.png"])
@@ -356,6 +360,23 @@ final class SystemTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
         try attachPanel(gallery, name: "Settings")
         model.pane = .paste
+        try await Task.sleep(for: .milliseconds(250))
+        try attachPanel(gallery, name: "GIFSettings")
+        windows.show(.kaomoji) { XCTFail("Should reuse one window"); return content }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.kaomoji.count, 24)
+        model.draft = "(o´ω｀o)\n(˶˃ ᵕ ˂˶)"
+        try await Task.sleep(for: .milliseconds(350))
+        try attachPanel(gallery, name: "KaomojiLibrary")
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: gallery.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: UInt16(kVK_Return)))
+        XCTAssertTrue(gallery.performKeyEquivalent(with: event))
+        for _ in 0..<100 where model.kaomoji.count == 24 { try await Task.sleep(for: .milliseconds(15)) }
+        XCTAssertEqual(model.kaomoji.count, 26)
+        XCTAssertTrue(model.draft.isEmpty)
+        try await Task.sleep(for: .milliseconds(250))
+        try attachPanel(gallery, name: "KaomojiImported")
         windows.show(.about) { XCTFail("Should reuse one window"); return content }
         gallery.appearance = NSAppearance(named: .aqua)
         try await Task.sleep(for: .milliseconds(250))
@@ -407,33 +428,22 @@ final class SystemTests: XCTestCase {
                                 openSettings: {})
         defer { panel.dismiss() }
         board.setString("(*ˊᵕˋ*)ﾉ\n(๑•᎑•๑)", forType: .string)
-        XCTAssertFalse(panel.pasteKaomoji(from: board))
+        let gallery = GalleryModel(store: f.store, imports: ImportSession())
+        gallery.onKaomojiImport = { model.addKaomoji($0) }
         model.activate(.kaomoji)
+        XCTAssertFalse(panel.pasteImages(from: board))
+        gallery.page = .kaomoji
+        XCTAssertTrue(gallery.paste(from: board))
+        XCTAssertEqual(gallery.draft, "(*ˊᵕˋ*)ﾉ\n(๑•᎑•๑)")
+        XCTAssertEqual(model.results.count, 24)
+        await gallery.saveDraft()
+        XCTAssertTrue(gallery.draft.isEmpty)
+        XCTAssertEqual(gallery.kaomoji.count, 26)
+        XCTAssertEqual(model.results.count, 26)
+        model.choose(.customKaomoji)
+        XCTAssertEqual(model.selection?.text, "(*ˊᵕˋ*)ﾉ")
         panel.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(250))
-        XCTAssertTrue(panel.pasteKaomoji(from: board))
-        XCTAssertEqual(model.draft, "(*ˊᵕˋ*)ﾉ\n(๑•᎑•๑)")
-        XCTAssertEqual(model.results.count, 24)
-        try await Task.sleep(for: .milliseconds(200))
-        try attachPanel(panel, name: "Draft")
-        let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
-        XCTAssertFalse(editor.isFieldEditor)
-        editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
-        func sendReturn(_ modifiers: NSEvent.ModifierFlags) throws {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-                modifierFlags: modifiers, timestamp: 0, windowNumber: panel.windowNumber,
-                context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false,
-                keyCode: UInt16(kVK_Return)))
-            panel.sendEvent(event)
-        }
-        try sendReturn([])
-        try await Task.sleep(for: .milliseconds(70))
-        XCTAssertTrue(model.draft.hasSuffix("\n"))
-        try sendReturn(.command)
-        for _ in 0..<100 where !model.draft.isEmpty { try await Task.sleep(for: .milliseconds(15)) }
-        XCTAssertTrue(model.draft.isEmpty)
-        XCTAssertEqual(model.results.count, 26)
-        XCTAssertEqual(model.selection?.text, "(*ˊᵕˋ*)ﾉ")
         XCTAssertFalse(panel.hasShadow)
         XCTAssertFalse(panel.isOpaque)
         XCTAssertEqual(panel.backgroundColor, .clear)

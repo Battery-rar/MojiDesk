@@ -18,6 +18,9 @@ struct GallerySidebar: View {
                             Image(systemName: scope.symbol).foregroundStyle(.tint)
                         }
                     }
+                    SidebarChoice(name: "颜文字", active: model.page == .kaomoji, action: { model.page = .kaomoji }) {
+                        Image(systemName: "character.bubble").foregroundStyle(.tint)
+                    }
                     HStack {
                         Button {
                             withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { rolesOpen.toggle() }
@@ -58,11 +61,6 @@ struct GallerySidebar: View {
             }
             .focusEffectDisabled()
             Divider().padding(.horizontal, 6).padding(.bottom, 7)
-            if model.page != .gallery {
-                SidebarChoice(name: "返回图库", active: false, action: { model.page = .gallery }) {
-                    Image(systemName: "arrow.left").foregroundStyle(.tint)
-                }.help("返回上次浏览的位置（⌘L）")
-            }
             SidebarChoice(name: "设置", active: model.page == .settings, action: { model.page = .settings }) {
                 Image(systemName: "gearshape").foregroundStyle(.tint)
             }
@@ -91,7 +89,7 @@ struct GallerySidebar: View {
     }
 
     private func groupRow(_ group: RoleGroup) -> some View {
-        row(.group(group.id), name: group.title) { GroupIcon(group: group) }
+        row(.group(group.id), name: group.title) { GroupIcon(group: group).foregroundStyle(.tint) }
             .contextMenu {
                 Button("编辑名称和图标…") { editing = group }
                 if group.cover != nil {
@@ -122,7 +120,7 @@ struct GroupIcon: View {
                 Image(decorative: image, scale: 1).resizable().scaledToFill()
                     .frame(width: 21, height: 21).clipShape(.rect(cornerRadius: 5))
             } else if group.icon.count == 1 { Text(group.icon) }
-            else { Image(systemName: group.icon).foregroundStyle(.tint) }
+            else { Image(systemName: group.icon) }
         }
         .task(id: group.cover) {
             image = nil

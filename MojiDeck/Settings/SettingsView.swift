@@ -99,7 +99,9 @@ struct SettingsView: View {
             Form {
                 switch pane {
                 case .general: general
-                case .paste: paste
+                case .paste:
+                    paste
+                    GIFOutputSettings()
                 case .search: IndexSettings(indexing: indexing)
                 case .storage: storage
                 }

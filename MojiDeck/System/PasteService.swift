@@ -39,7 +39,7 @@ final class PasteService {
     func send(_ payload: MediaPayload, target: NSRunningApplication?, restore: Bool) -> Outcome {
         let item = NSPasteboardItem()
         if let original = payload.original {
-            item.setData(original, forType: .init(payload.file.kind.type.identifier))
+            item.setData(original, forType: .init(payload.outputKind.type.identifier))
         }
         if payload.includeFile { item.setString(payload.file.url.absoluteString, forType: .fileURL) }
         if let png = payload.png { item.setData(png, forType: .png) }

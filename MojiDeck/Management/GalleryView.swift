@@ -16,11 +16,12 @@ struct GalleryView: View {
                 // Keep the live scroll view mounted, including its lazy batches and selection.
                 gallery
                     .opacity(model.page == .gallery ? 1 : 0)
-                    .disabled(model.page != .gallery)
+                    .disabled(model.page != .gallery || model.deleting)
                     .allowsHitTesting(model.page == .gallery)
                     .accessibilityHidden(model.page != .gallery)
                 switch model.page {
                 case .gallery: EmptyView()
+                case .kaomoji: KaomojiLibrary(model: model)
                 case .settings: SettingsView(pane: $model.pane, shortcut: shortcut, indexing: indexing)
                 case .about: AboutView()
                 }
@@ -41,6 +42,14 @@ struct GalleryView: View {
         .onChange(of: model.query) {
             model.selected.removeAll()
             model.reload(debounce: true)
+        }
+        .alert("永久删除 \(model.pendingDeletion?.count ?? 0) 张图片？", isPresented: Binding(
+            get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } }
+        ), presenting: model.pendingDeletion) { ids in
+            Button("取消", role: .cancel) {}
+            Button("永久删除", role: .destructive) { model.confirmDeletion(ids) }
+        } message: { _ in
+            Text("这些图片及其标签和使用记录将从 MojiDeck 中永久移除，无法恢复。导入时的外部原文件会保留。")
         }
         .alert("操作未完成", isPresented: Binding(get: { model.error != nil },
               set: { if !$0 { model.error = nil } })) {
@@ -87,7 +96,7 @@ struct GalleryView: View {
     private var header: some View {
         HStack(spacing: 12) {
             Text(model.title).font(.system(size: 29, weight: .bold)).lineLimit(1)
-            if model.loading { ProgressView().controlSize(.small) }
+            if model.loading || model.deleting { ProgressView().controlSize(.small) }
             Spacer()
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -247,6 +256,7 @@ private struct GalleryTile: View {
                 Divider()
                 Button("移到最近删除", role: .destructive) { model.edit(.trash(true), ids: [item.id]) }
             } else {
+                Button("永久删除…", role: .destructive) { model.pendingDeletion = [item.id] }
                 Button("恢复图片") { model.edit(.trash(false), ids: [item.id]) }
             }
             if let file = item.media {
@@ -274,6 +284,9 @@ private struct SelectionBar: View {
                 Text("已选 \(model.selected.count) 张").fontWeight(.semibold)
                 Spacer()
                 if model.scope == .trash {
+                    Button("永久删除…", systemImage: "trash", role: .destructive) {
+                        model.pendingDeletion = model.selected
+                    }
                     Button("恢复图片", systemImage: "arrow.uturn.backward") { model.edit(.trash(false)) }
                 } else {
                     let favorite = model.selection.allSatisfy(\.favorite)

@@ -9,6 +9,55 @@ final class GalleryModel {
     var page: MainPage = .gallery {
         didSet { if page != .gallery { playback.stop() } }
     }
+    var onKaomojiImport: (([DeckItem]) -> Void)?
+    var kaomoji: [DeckItem] = []
+    var draft = "" { didSet { if draft != oldValue { draftMessage = nil } } }
+    var draftMessage: String?
+    private(set) var savingDraft = false
+    var canPaste: Bool { page == .kaomoji ? !savingDraft : canImport }
+
+    @discardableResult
+    func paste(from board: NSPasteboard) -> Bool {
+        guard canPaste else { return false }
+        guard page == .kaomoji else { return pasteImages(from: board) }
+        guard let text = board.string(forType: .string), !text.isEmpty else {
+            draftMessage = "剪贴板中没有可粘贴的文字。"
+            return false
+        }
+        let separator = draft.isEmpty || draft.last?.isNewline == true ? "" : "\n"
+        guard draft.utf8.count + separator.utf8.count + text.utf8.count <= 256 * 1024 else {
+            draftMessage = KaomojiImport.Failure.tooLarge.errorDescription
+            return false
+        }
+        draft += separator + text
+        return true
+    }
+
+    func loadKaomoji() async {
+        do {
+            let snapshot = try await store.load()
+            if !Task.isCancelled { kaomoji = snapshot.entries.filter { $0.deck == .kaomoji } }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func saveDraft() async {
+        guard page == .kaomoji, !savingDraft else { return }
+        let input = draft
+        savingDraft = true
+        defer { savingDraft = false }
+        do {
+            let result = try await store.importKaomoji(input)
+            if draft == input { draft = "" }
+            draftMessage = "新增 \(result.added.count) 条，跳过重复 \(result.duplicates) 条"
+            if !result.added.isEmpty {
+                onKaomojiImport?(result.added)
+                await loadKaomoji()
+            }
+        } catch {
+            draftMessage = (error as? KaomojiImport.Failure)?.errorDescription ?? "无法保存颜文字，请检查图库后重试。"
+        }
+    }
+
     var pane: SettingsPane = .general
     var index = LibraryIndex()
     var scope: MediaScope = .all
@@ -16,6 +65,20 @@ final class GalleryModel {
     var items: [GridEntry] = []
     var selected = Set<String>()
     var error: String?
+    var pendingDeletion: Set<String>?
+    private(set) var deleting = false
+
+    func confirmDeletion(_ ids: Set<String>) {
+        guard page == .gallery, scope == .trash, !deleting, !ids.isEmpty else { return }
+        playback.stop()
+        deleting = true
+        Task {
+            defer { deleting = false; reload(); onChange?() }
+            do { try await store.permanentlyDelete(ids) }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
     var tagText = ""
     var copies: [ExtraCopy] = []
     var scanning = false

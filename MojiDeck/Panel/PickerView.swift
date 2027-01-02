@@ -10,17 +10,16 @@ struct PickerView: View {
     let pickFiles: () -> Void
     let importFiles: ([URL]) -> Bool
     let showReport: () -> Void
+    @AppStorage(GIFPolicy.defaultKey) private var forceGIF = false
     @State private var targeted = false
 
-    private enum Field { case search, draft }
-    @FocusState private var field: Field?
+    @FocusState private var searching: Bool
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 12) {
             searchBar
-            PickerTabs(model: model) { field = .search }
-            if model.showsEditor { kaomojiEditor }
+            PickerTabs(model: model) { searching = true }
             grid
             Divider()
             footer
@@ -41,45 +40,8 @@ struct PickerView: View {
         .clipShape(PanelGeometry.shape)
         .padding(PanelGeometry.shadowInset)
         .background { PanelShadow().allowsHitTesting(false) }
-        .onAppear { field = .search }
-        .onChange(of: model.tab) { field = .search }
-        .onChange(of: model.draft) { old, new in
-            if model.showsEditor && old.isEmpty && !new.isEmpty { field = .draft }
-        }
-        .onChange(of: model.savingDraft) {
-            if !model.savingDraft && model.draft.isEmpty { field = .search }
-        }
-    }
-
-    private var kaomojiEditor: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
-                TextEditor(text: $model.draft)
-                    .focused($field, equals: .draft)
-                    .font(.system(size: 14))
-                    .scrollContentBackground(.hidden)
-                    .frame(height: 44)
-                    .padding(6)
-                    .background(.primary.opacity(0.06), in: .rect(cornerRadius: 10))
-                    .overlay(alignment: .topLeading) {
-                        if model.draft.isEmpty {
-                            Text("输入或粘贴颜文字，每行一条")
-                                .foregroundStyle(.secondary).padding(.top, 8).padding(.leading, 11)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .accessibilityLabel("批量导入颜文字，每行一条")
-                    .disabled(model.savingDraft)
-                Button("导入") { Task { await model.saveDraft() } }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(model.savingDraft || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .help("保存到颜文字（⌘↩）")
-            }
-            if let message = model.draftMessage {
-                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            }
-        }
+        .onAppear { searching = true }
+        .onChange(of: model.tab) { searching = true }
     }
 
     private var searchBar: some View {
@@ -90,12 +52,12 @@ struct PickerView: View {
             TextField("搜索表情、角色、图中文字或画面", text: $model.query)
                 .font(.system(size: 16))
                 .textFieldStyle(.plain)
-                .focused($field, equals: .search)
+                .focused($searching)
                 .accessibilityLabel("搜索所有分类")
             if !model.query.isEmpty {
                 Button("清空搜索", systemImage: "xmark.circle.fill") {
                     model.query = ""
-                    field = .search
+                    searching = true
                 }
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.secondary)
@@ -168,6 +130,11 @@ struct PickerView: View {
             footerButton("导入图片", icon: "plus", action: pickFiles)
                 .disabled(model.imports.running)
                 .help("批量导入 GIF、PNG 或 JPG，也可拖到面板")
+            if model.showsMedia && model.imports.report == nil && !model.imports.running {
+                Toggle("默认转 GIF", isOn: $forceGIF)
+                    .font(.caption).toggleStyle(.switch).controlSize(.mini).labelStyle(.titleAndIcon)
+                    .help("修改默认输出规则。设置名单中的 App 始终使用相反的规则。")
+            }
             if !persistent {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                     .help("无法保存图库，本次仅使用内置表情")
@@ -184,8 +151,8 @@ struct PickerView: View {
                     Button("关闭报告", systemImage: "xmark") { model.imports.clearReport() }
                         .labelStyle(.iconOnly).foregroundStyle(Color.primary.opacity(0.7))
                 } else {
-                    Text(field == .draft ? "↩ 换行" : "⇥ 分类")
-                    Text(field == .draft ? "⌘↩ 导入" : "↩ 发送")
+                    Text("⇥ 分类")
+                    Text("↩ 发送")
                     Text("esc 关闭")
                 }
             }

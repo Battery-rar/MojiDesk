@@ -66,11 +66,6 @@ final class PickerModel {
     private(set) var showsMedia = false
     private var library: LibrarySnapshot
     private(set) var expanded: PickerTab?
-    var draft = "" { didSet { if oldValue != draft { draftMessage = nil } } }
-    private(set) var savingDraft = false
-    var draftMessage: String?
-    var showsEditor: Bool { store != nil && tab.parent == .kaomoji && query.isEmpty }
-
     func children(of root: PickerTab) -> [PickerTab] {
         if root == .kaomoji, library.entries.contains(where: \.isCustomKaomoji) {
             return [.customKaomoji] + root.children
@@ -78,24 +73,10 @@ final class PickerModel {
         return root.children
     }
 
-    func saveDraft() async {
-        guard let store, !savingDraft else { return }
-        let input = draft
-        savingDraft = true
-        defer { savingDraft = false }
-        do {
-            let result = try await store.importKaomoji(input)
-            library.entries.insert(contentsOf: result.added, at: 0)
-            if draft == input { draft = "" }
-            draftMessage = "新增 \(result.added.count) 条，跳过重复 \(result.duplicates) 条"
-            if showsEditor && !result.added.isEmpty {
-                select(.kaomoji, expanded: expanded)
-            } else if !query.isEmpty {
-                refresh()
-            }
-        } catch {
-            draftMessage = (error as? KaomojiImport.Failure)?.errorDescription ?? "无法保存颜文字，请检查图库后重试。"
-        }
+    func addKaomoji(_ entries: [DeckItem]) {
+        let known = Set(library.entries.map(\.id))
+        library.entries.insert(contentsOf: entries.filter { !known.contains($0.id) }, at: 0)
+        refresh()
     }
 
     var query = "" { didSet { if query != oldValue { refresh() } } }
