@@ -53,8 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.button?.action = #selector(statusPressed)
         status.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         setIcon("face.smiling", hint: "MojiDeck · 点击打开，右键显示选项")
-        let key = GlobalShortcut.Key(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .m
-        if !shortcut.register(key) { flash("快捷键不可用，请右键选择其他组合", error: true) }
+        NotificationCenter.default.addObserver(self, selector: #selector(shortcutSettingsDidChange),
+                                               name: .shortcutSettingsDidChange, object: nil)
+        applyShortcutConfiguration()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -63,8 +64,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         imports.cancel()
         loading?.cancel()
         panel?.dismiss()
+        SystemShortcutInterceptor.shared.stop()
         shortcut.stop()
         paste.restoreIfUnchanged()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        let wantsIntercept = defaults.bool(forKey: SettingsModel.interceptKey)
+        let authorized = SystemShortcutInterceptor.permissionStatus.isAuthorized
+        let running = SystemShortcutInterceptor.shared.isRunning
+        if wantsIntercept && authorized && !running {
+            applyShortcutConfiguration()
+        } else if wantsIntercept && !authorized && running {
+            // Permission was revoked in System Settings: fall back to the normal shortcut.
+            defaults.set(false, forKey: SettingsModel.interceptKey)
+            applyShortcutConfiguration()
+        }
+    }
+
+    @objc private func shortcutSettingsDidChange() {
+        applyShortcutConfiguration()
+    }
+
+    @MainActor private func applyShortcutConfiguration() {
+        let wantsIntercept = defaults.bool(forKey: SettingsModel.interceptKey)
+        if wantsIntercept {
+            let result = SystemShortcutInterceptor.shared.start(
+                handler: { [weak self] in self?.togglePanel() },
+                onFailure: { [weak self] in self?.handleInterceptorFailure() }
+            )
+            switch result {
+            case .started, .alreadyRunning:
+                shortcut.stop()
+                return
+            case .missingPermissions, .failed:
+                // Permission missing or tap creation failed: clear the opt-in and fall back.
+                defaults.set(false, forKey: SettingsModel.interceptKey)
+            }
+        }
+        SystemShortcutInterceptor.shared.stop()
+        let key = GlobalShortcut.Key(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .m
+        if !shortcut.register(key) { flash("快捷键不可用，请右键选择其他组合", error: true) }
+    }
+
+    @MainActor private func handleInterceptorFailure() {
+        defaults.set(false, forKey: SettingsModel.interceptKey)
+        NotificationCenter.default.post(name: .shortcutSettingsDidChange, object: nil)
+        flash("系统快捷键接管已停止，已回退到普通快捷键", error: true)
     }
 
     @objc private func statusPressed() {
@@ -317,8 +363,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func changeKey(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let key = GlobalShortcut.Key(rawValue: raw) else { return }
-        if shortcut.register(key) { defaults.set(raw, forKey: "shortcut") }
-        else { flash("快捷键注册失败，已保留原设置", error: true) }
+        if SystemShortcutInterceptor.shared.isRunning {
+            defaults.set(raw, forKey: "shortcut")
+        } else if shortcut.register(key) {
+            defaults.set(raw, forKey: "shortcut")
+        } else {
+            flash("快捷键注册失败，已保留原设置", error: true)
+        }
     }
 
     @objc private func toggleRestore() {
