@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="MojiDesk — 原生 macOS 表情、颜文字与梗图选择器，支持完全本地的自然语言检索。">
+<title>MojiDesk · 把表情留在指尖</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6fa;--text:#22253a;--muted:#62677b;--surface:#ffffffad;--line:#23274719;--accent:#5551d9;--accent-text:#fff;--shadow:0 24px 70px #414b8320;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 88% 9%,#b0c5ff70,transparent 44%),radial-gradient(ellipse at 5% 37%,#edb9df58,transparent 40%),var(--bg);color:var(--text)}a{color:inherit}a:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:4px}.wrap{max-width:1120px;padding:0 28px;margin:auto}header{display:flex;align-items:center;justify-content:space-between;padding:26px 0;gap:18px}.brand{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:750;letter-spacing:-.04em;text-decoration:none}.brandmark{display:grid;place-items:center;background:linear-gradient(145deg,#c9c1ff,#675be5);border-radius:12px;width:39px;height:39px;box-shadow:inset 0 1px #fff8;color:white;font-size:25px}nav{display:flex;gap:22px;color:var(--muted);font-size:14px}nav a{text-decoration:none}nav a:hover{text-decoration:underline}.hero{display:grid;grid-template-columns:1.03fr .97fr;align-items:center;gap:56px;padding:74px 0 78px}.eyebrow{font-size:13px;text-transform:uppercase;letter-spacing:.1em;font-weight:700;color:var(--accent)}h1{font-size:clamp(3rem,7vw,5.1rem);font-weight:780;letter-spacing:-.07em;line-height:1.08;margin:14px 0 23px}h1 span{display:block;color:var(--accent)}.lead{font-size:19px;max-width:510px;color:var(--muted);margin:0 0 26px}.actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.btn{display:inline-flex;align-items:center;gap:9px;padding:11px 19px;border-radius:13px;background:var(--accent);color:var(--accent-text);text-decoration:none;font-weight:650;box-shadow:0 9px 21px #5950bf35}.btn.alt{color:var(--text);background:var(--surface);border:1px solid var(--line);box-shadow:none}.meta{font-size:13px;color:var(--muted);margin:14px 0 0;min-height:3.2em}.meta a{margin-left:8px}.preview{position:relative;padding:27px 24px 24px;border:1px solid #fff9;border-radius:32px;background:linear-gradient(135deg,#dadbffbb,#fdf3f8aa);box-shadow:var(--shadow);transform:rotate(1.5deg)}.mock{background:#f9f9ffd0;border:1px solid #fff;border-radius:24px;padding:15px;box-shadow:0 10px 26px #43466d32;color:#333449;backdrop-filter:blur(16px)}.mock-top{display:flex;gap:7px;align-items:center;margin:0 5px 13px}.dot{height:9px;width:9px;border-radius:50%;background:#d2cfdf}.mock-top .label{font-size:12px;color:#73748b;margin-left:6px}.search{border-radius:12px;background:#eeedf6;border:1px solid #dcdae8;padding:9px 12px;color:#65647b;font-size:14px}.tabs{display:flex;gap:7px;margin:14px 0 12px;font-weight:580;font-size:12px;flex-wrap:wrap}.tabs span{padding:4px 9px;border-radius:12px;color:#55566b}.tabs .sel{background:#6158d9;color:white}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.tile{display:grid;place-items:center;min-height:64px;font-size:32px;background:#fff;border:1px solid #e7e5f2;border-radius:12px}.tile:first-child{border:2px solid #7466ef;background:#edebff}.tile.kao{font-size:16px;letter-spacing:-.05em;color:#6158b6}.mockfooter{display:flex;justify-content:space-between;font-size:11px;color:#77768b;margin-top:12px}.caption{text-align:center;font-size:11px;color:#5f5e79;margin:14px 0 0}.section{padding:33px 0 65px}.section h2{font-size:clamp(1.7rem,3.8vw,2.7rem);letter-spacing:-.045em;line-height:1.2;margin:0 0 10px}.section p{color:var(--muted)}.features{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:28px}.card{padding:26px;border-radius:24px;border:1px solid var(--line);background:var(--surface);box-shadow:0 10px 28px #414b830b}.glyph{font-size:26px;display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:16px;background:#a39aff26;color:var(--accent)}.card h3{margin:16px 0 8px;font-size:19px}.card p{margin:0;font-size:15px}.install{background:var(--surface);border:1px solid var(--line);border-radius:26px;padding:30px 32px;display:grid;grid-template-columns:1fr 1fr;gap:32px;margin:10px 0 66px}.install h2{margin:0 0 10px;letter-spacing:-.04em}.install p,.install li{color:var(--muted);font-size:15px}.install ol{padding-left:23px;margin:6px 0}.install li+li{margin-top:10px}kbd{font-family:inherit;font-weight:650;border:1px solid var(--line);border-radius:6px;padding:0 5px}footer{border-top:1px solid var(--line);padding:24px 0 44px;color:var(--muted);font-size:13px;display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between}footer a{text-decoration:none}footer a:hover{text-decoration:underline}@media(prefers-color-scheme:dark){:root{--bg:#181923;--text:#f0effc;--muted:#b7b7ca;--surface:#282936b8;--line:#ffffff1b;--accent:#a49bff;--accent-text:#181427;--shadow:0 24px 68px #0005}body{background:radial-gradient(ellipse at 88% 9%,#5a51a345,transparent 44%),radial-gradient(ellipse at 5% 37%,#8d4c7040,transparent 40%),var(--bg)}.preview{background:linear-gradient(135deg,#575075bb,#35283d);border-color:#ffffff2a}.mock{background:#242439ed;border-color:#ffffff26;color:#e0ddff}.dot{background:#65637a}.mock-top .label,.mockfooter,.caption{color:#bcb8d4}.search{background:#34344b;border-color:#55536c;color:#d1cfe5}.tabs span{color:#d4d1ea}.tile{background:#35354a;border-color:#53516c}.tile:first-child{background:#443e73}.tile.kao{color:#cfc9ff}}@media(max-width:760px){.wrap{padding:0 20px}.hero{grid-template-columns:1fr;gap:36px;padding:40px 0 50px}.preview{transform:none;max-width:480px;margin:0 auto;width:100%}.features,.install{grid-template-columns:1fr}.install{padding:23px;gap:12px}.card{padding:20px}.section{padding-bottom:40px}nav{gap:12px}.hide-small{display:none}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body><div class="wrap">
+<header><a class="brand" href="#"><span class="brandmark" aria-hidden="true">☺</span>MojiDesk</a><nav aria-label="主导航"><a class="hide-small" href="#features">功能</a><a href="#install">安装</a><a href="https://github.com/Battery-rar/MojiDesk">GitHub ↗</a></nav></header>
+<main>
+<section class="hero"><div><p class="eyebrow">原生 macOS · 开源 · 本地检索</p><h1>把表情<span>留在指尖。</span></h1><p class="lead">Emoji、颜文字与自己的梗图收藏，一次快捷键就能找到。用自然语言搜索画面和图中文字，整个检索过程留在你的 Mac。</p>
+<div class="actions"><a id="download" class="btn" href="https://github.com/Battery-rar/MojiDesk/releases" aria-describedby="release-status">查看 Release ↗</a><a class="btn alt" href="https://github.com/Battery-rar/MojiDesk">查看源代码</a></div><p id="release-status" class="meta" aria-live="polite">macOS 14 或更高版本 · 正在查询最新正式版本<span id="checksum"></span></p></div>
+<div class="preview" role="img" aria-label="快速选择面板概念示意：搜索、多个表情分类及网格布局"><div class="mock"><div class="mock-top"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="label">MojiDesk · 快速选择</span></div><div class="search">⌕　搜索表情、角色或画面</div><div class="tabs"><span class="sel">Emoji</span><span>颜文字</span><span>收藏</span><span>全部图片</span></div><div class="grid"><div class="tile">✨</div><div class="tile">🌸</div><div class="tile">😸</div><div class="tile">🌙</div><div class="tile">☕</div><div class="tile">⭐</div><div class="tile">🍞</div><div class="tile">🫧</div><div class="tile">🐾</div><div class="tile kao">^ᴗ^</div><div class="tile">🎈</div><div class="tile">💤</div></div><div class="mockfooter"><span>⌃⌥M　打开</span><span>↵ 发送　esc 关闭</span></div></div><p class="caption">功能示意 · 非实际界面截图</p></div></section>
+<section class="section" id="features"><p class="eyebrow">Made for your Mac</p><h2>想表达，就这么简单。</h2><div class="features"><article class="card"><span class="glyph" aria-hidden="true">⌘</span><h3>随手呼出</h3><p>从菜单栏或快捷键打开选择器。支持键盘移动、收藏、复制，授权辅助功能后可直接粘贴。</p></article><article class="card"><span class="glyph" aria-hidden="true">⌕</span><h3>搜你想到的</h3><p>结合中文和英文别名、标签、Vision OCR 与 Chinese-CLIP 图文检索，找回那张忘了名字的表情。</p></article><article class="card"><span class="glyph" aria-hidden="true">▦</span><h3>你的图库</h3><p>整理 GIF、PNG、JPEG，使用分组、置顶和收藏；重复文件复核与本地索引都在应用内部完成。</p></article></div></section>
+<section class="install" id="install"><div><p class="eyebrow">Installation</p><h2>从 GitHub 开始。</h2><p>MojiDesk 的应用及共享 Xcode scheme 名为 MojiDeck。源码采用 MIT 许可证。应用最低支持 macOS 14；下载包以 Release 中明确列出的系统和架构为准。</p><p>预览构建可能仅有临时签名、未经 Apple 公证；请先检查发布说明与 SHA-256。遇到系统安全提示时，不要关闭系统安全保护。</p></div><div><ol><li>从 <a href="https://github.com/Battery-rar/MojiDesk/releases">GitHub Releases</a> 选择对应版本及下载包。</li><li>解压并按发布说明安装应用。如果暂无正式构建，可按 <a href="https://github.com/Battery-rar/MojiDesk#启动">README</a> 从源码构建。</li><li>点击菜单栏笑脸，或按 <kbd>⌃⌥M</kbd> 打开选择器。</li><li>需要自动粘贴时，在应用中查看辅助功能授权设置。</li></ol></div></section>
+</main>
+<footer><span>MojiDesk / MojiDeck · <a href="https://github.com/Battery-rar/MojiDesk/blob/main/LICENSE">MIT</a></span><span><a href="https://github.com/Battery-rar/MojiDesk/blob/main/Docs/Indexing.md">模型与本地检索</a>　·　<a href="https://github.com/Battery-rar/MojiDesk/issues">反馈问题</a></span></footer></div>
+<script>
+(() => {
+  const repo = "Battery-rar/MojiDesk";
+  const base = "https://github.com/" + repo;
+  const button = document.getElementById("download");
+  const status = document.getElementById("release-status");
+  fetch("https://api.github.com/repos/" + repo + "/releases/latest", {headers:{Accept:"application/vnd.github+json"}})
+    .then(response => {
+      if (response.status === 404) {status.textContent = "macOS 14+ · 暂无正式 Release，可查看源码"; return null;}
+      if (!response.ok) throw new Error("Release API unavailable");
+      return response.json();
+    })
+    .then(release => {
+      if (!release) return;
+      if (release.draft || release.prerelease || typeof release.tag_name !== "string") throw new Error("Not a stable release");
+      const version = release.tag_name;
+      const allowed = (asset, name) => asset?.name === name &&
+        asset.browser_download_url === base + "/releases/download/" + encodeURIComponent(version) + "/" + name;
+      const zip = (release.assets || []).find(asset => allowed(asset, "MojiDeck-macOS.zip"));
+      const hash = (release.assets || []).find(asset => allowed(asset, "MojiDeck-macOS.zip.sha256"));
+      button.href = base + "/releases/latest";
+      if (!zip) {status.textContent = version + " · 请查看发布说明与可用资产"; return;}
+      button.href = zip.browser_download_url;
+      button.textContent = "下载 MojiDeck ↓";
+      const size = Number.isFinite(zip.size) ? " · " + (zip.size/1048576).toFixed(1) + " MiB" : "";
+      status.textContent = version + " · macOS 14+" + size;
+      if (hash) {
+        const a = document.createElement("a");
+        a.href = hash.browser_download_url; a.textContent = "SHA-256";
+        status.append(" · ", a);
+      }
+    })
+    .catch(() => {status.textContent = "macOS 14+ · 暂时无法取得版本信息，打开 Release 页面查看";});
+})();
+</script>
+</body></html>

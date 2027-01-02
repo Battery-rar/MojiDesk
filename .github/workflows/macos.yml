@@ -1,0 +1,87 @@
+name: macOS build and release
+on:
+  pull_request:
+    paths:
+      - 'MojiDeck/**'
+      - 'MojiDeckTests/**'
+      - 'MojiDeck.xcodeproj/**'
+      - 'Tools/package-release.sh'
+      - 'LICENSE'
+      - 'Docs/Indexing.md'
+      - '.github/workflows/macos.yml'
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'MojiDeck/**'
+      - 'MojiDeckTests/**'
+      - 'MojiDeck.xcodeproj/**'
+      - 'Tools/package-release.sh'
+      - 'LICENSE'
+      - 'Docs/Indexing.md'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: xcodebuild -version
+      - name: Test
+        run: >-
+          xcodebuild -project MojiDeck.xcodeproj -scheme MojiDeck
+          -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/mojidesk-tests"
+          -parallel-testing-enabled NO test CODE_SIGN_IDENTITY=-
+      - name: Build and package
+        run: bash Tools/package-release.sh "$RUNNER_TEMP/mojidesk-build" "$RUNNER_TEMP/mojidesk-package"
+      - name: Upload release candidate only after distribution review
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.MOJIDESK_DISTRIBUTION_APPROVED == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mojidesk-macos
+          path: |
+            ${{ runner.temp }}/mojidesk-package/MojiDeck-macOS.zip
+            ${{ runner.temp }}/mojidesk-package/MojiDeck-macOS.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' && vars.MOJIDESK_DISTRIBUTION_APPROVED == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mojidesk-macos
+          path: dist
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected vX.Y.Z tag"; exit 1; }
+          cd dist
+          sha256sum -c MojiDeck-macOS.zip.sha256
+          # Never overwrite an existing published release.
+          if gh release view "$TAG" --json isDraft >/dev/null 2>&1; then
+            echo "Release already exists; review assets manually."
+            exit 1
+          fi
+          gh release create "$TAG" --verify-tag --draft --title "$TAG" \
+            --notes "Automated build; ad-hoc signed, not notarized. Before publishing, verify model and third-party distribution permissions, review the binaries, and complete appropriate signing/notarization." \
+            MojiDeck-macOS.zip MojiDeck-macOS.zip.sha256
