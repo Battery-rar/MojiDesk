@@ -10,7 +10,7 @@ struct ImportReport {
 
     var summary: String {
         var parts = ["新增 \(added)"]
-        if duplicates > 0 { parts.append("重复 \(duplicates)") }
+        if duplicates > 0 { parts.append("重复副本 \(duplicates)") }
         if repaired > 0 { parts.append("修复 \(repaired)") }
         if !failures.isEmpty { parts.append("跳过 \(failures.count)") }
         if cancelled { parts.append("已取消") }

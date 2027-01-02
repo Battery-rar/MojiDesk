@@ -53,8 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.button?.action = #selector(statusPressed)
         status.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         setIcon("face.smiling", hint: "MojiDeck · 点击打开，右键显示选项")
-        let key = GlobalShortcut.Key(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .m
-        if !shortcut.register(key) { flash("快捷键不可用，请右键选择其他组合", error: true) }
+        NotificationCenter.default.addObserver(self, selector: #selector(shortcutSettingsDidChange),
+                                               name: .shortcutSettingsDidChange, object: nil)
+        applyShortcutConfiguration()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -63,8 +64,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         imports.cancel()
         loading?.cancel()
         panel?.dismiss()
+        SystemShortcutInterceptor.shared.stop()
         shortcut.stop()
         paste.restoreIfUnchanged()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        let wantsIntercept = defaults.bool(forKey: SettingsModel.interceptKey)
+        let authorized = SystemShortcutInterceptor.permissionStatus.isAuthorized
+        let running = SystemShortcutInterceptor.shared.isRunning
+        if wantsIntercept && authorized && !running {
+            applyShortcutConfiguration()
+        } else if wantsIntercept && !authorized && running {
+            // Permission was revoked in System Settings: fall back to the normal shortcut.
+            defaults.set(false, forKey: SettingsModel.interceptKey)
+            applyShortcutConfiguration()
+        }
+    }
+
+    @objc private func shortcutSettingsDidChange() {
+        applyShortcutConfiguration()
+    }
+
+    @MainActor private func applyShortcutConfiguration() {
+        let wantsIntercept = defaults.bool(forKey: SettingsModel.interceptKey)
+        if wantsIntercept {
+            let result = SystemShortcutInterceptor.shared.start(
+                handler: { [weak self] in self?.togglePanel() },
+                onFailure: { [weak self] in self?.handleInterceptorFailure() }
+            )
+            switch result {
+            case .started, .alreadyRunning:
+                shortcut.stop()
+                return
+            case .missingPermissions, .failed:
+                // Permission missing or tap creation failed: clear the opt-in and fall back.
+                defaults.set(false, forKey: SettingsModel.interceptKey)
+            }
+        }
+        SystemShortcutInterceptor.shared.stop()
+        let key = GlobalShortcut.Key(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .m
+        if !shortcut.register(key) { flash("快捷键不可用，请右键选择其他组合", error: true) }
+    }
+
+    @MainActor private func handleInterceptorFailure() {
+        defaults.set(false, forKey: SettingsModel.interceptKey)
+        NotificationCenter.default.post(name: .shortcutSettingsDidChange, object: nil)
+        flash("系统快捷键接管已停止，已回退到普通快捷键", error: true)
     }
 
     @objc private func statusPressed() {
@@ -133,13 +179,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard panel?.isVisible == true else { return }
         let initialChange = NSPasteboard.general.changeCount
         let forceGIF = item.media != nil && GIFPolicy.enabled(for: target?.bundleIdentifier, defaults: defaults)
+        let delivery = GIFCompatibility.delivery(for: target?.bundleIdentifier)
         let mode = defaults.string(forKey: "imageSendMode").flatMap(SendMode.init(rawValue:)) ?? .automatic
         closePanel()
         // Let AppKit return key status to the document before delivering the paste chord.
         Task {
             let payload: MediaPayload?
             do {
-                if let media = item.media { payload = try await MediaPayload.prepare(media, mode: mode, forceGIF: forceGIF) }
+                if let media = item.media {
+                    payload = try await MediaPayload.prepare(media, mode: mode, forceGIF: forceGIF, delivery: delivery)
+                }
                 else { payload = nil }
             } catch {
                 flash(forceGIF ? "无法生成 GIF，请检查原图或调整转换规则" : "无法读取图片，请重新导入或尝试文件模式", error: true)
@@ -200,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         closePanel()
         let alert = NSAlert()
         alert.messageText = report.summary
-        alert.informativeText = "相同文件只保留一份。文件名不同但内容相同也会去重。"
+        alert.informativeText = "相同内容的图片会保留为独立副本并共享同一物理文件；可在「重复文件」中合并角色、标签、收藏和置顶后清理副本。"
         if !report.failures.isEmpty {
             let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 390, height: 150))
             let text = NSTextView(frame: scroll.bounds)
@@ -314,8 +363,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func changeKey(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let key = GlobalShortcut.Key(rawValue: raw) else { return }
-        if shortcut.register(key) { defaults.set(raw, forKey: "shortcut") }
-        else { flash("快捷键注册失败，已保留原设置", error: true) }
+        if SystemShortcutInterceptor.shared.isRunning {
+            defaults.set(raw, forKey: "shortcut")
+        } else if shortcut.register(key) {
+            defaults.set(raw, forKey: "shortcut")
+        } else {
+            flash("快捷键注册失败，已保留原设置", error: true)
+        }
     }
 
     @objc private func toggleRestore() {

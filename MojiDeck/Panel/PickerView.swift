@@ -10,7 +10,6 @@ struct PickerView: View {
     let pickFiles: () -> Void
     let importFiles: ([URL]) -> Bool
     let showReport: () -> Void
-    @AppStorage(GIFPolicy.defaultKey) private var forceGIF = false
     @State private var targeted = false
 
     @FocusState private var searching: Bool
@@ -130,11 +129,6 @@ struct PickerView: View {
             footerButton("导入图片", icon: "plus", action: pickFiles)
                 .disabled(model.imports.running)
                 .help("批量导入 GIF、PNG 或 JPG，也可拖到面板")
-            if model.showsMedia && model.imports.report == nil && !model.imports.running {
-                Toggle("默认转 GIF", isOn: $forceGIF)
-                    .font(.caption).toggleStyle(.switch).controlSize(.mini).labelStyle(.titleAndIcon)
-                    .help("修改默认输出规则。设置名单中的 App 始终使用相反的规则。")
-            }
             if !persistent {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
                     .help("无法保存图库，本次仅使用内置表情")

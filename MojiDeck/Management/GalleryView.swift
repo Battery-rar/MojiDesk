@@ -10,8 +10,10 @@ struct GalleryView: View {
     @State private var tileSize: Double = 118
 
     var body: some View {
-        HStack(spacing: 0) {
-            GallerySidebar(model: model)
+        ZStack(alignment: .leading) {
+            // Z0: full-bleed content layer. Pages span the whole window; each page applies
+            // LiquidLayout.contentLeading only to its initial static content so horizontal
+            // shelves can travel underneath the edge-to-edge glass sidebar.
             ZStack {
                 // Keep the live scroll view mounted, including its lazy batches and selection.
                 gallery
@@ -21,21 +23,34 @@ struct GalleryView: View {
                     .accessibilityHidden(model.page != .gallery)
                 switch model.page {
                 case .gallery: EmptyView()
+                case .dashboard: DashboardView(gallery: model)
                 case .kaomoji: KaomojiLibrary(model: model)
                 case .settings: SettingsView(pane: $model.pane, shortcut: shortcut, indexing: indexing)
                 case .about: AboutView()
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) {
+                TopScrollEdgeEffect()
+                    .frame(height: LiquidLayout.toolbarEdgeEffectHeight)
+            }
+        }
+        // Z1: full-height, edge-to-edge liquid glass sidebar above the content layer.
+        .overlay(alignment: .leading) {
+            GallerySidebar(model: model)
+                .zIndex(1)
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .frame(minWidth: 900, minHeight: 580)
         .ignoresSafeArea(.container, edges: .top)
+        .navigationTitle(navigationTitle)
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .toolbar { galleryToolbar }
         .onAppear { model.reload() }
         .onChange(of: model.page) {
             dropActive = false
             if let window = NSApp.keyWindow as? LibraryWindow, window.gallery === model {
                 window.makeFirstResponder(nil)
-                window.title = model.page.rawValue
             }
         }
         .onDisappear { model.close() }
@@ -57,24 +72,46 @@ struct GalleryView: View {
         } message: { Text(model.error ?? "") }
     }
 
+    private var navigationTitle: String {
+        model.page == .gallery ? model.title : model.page.rawValue
+    }
+
     private var gallery: some View {
         VStack(spacing: 14) {
-            header
-            if model.imports.running || model.imports.report != nil { importStatus }
-            if model.scope == .duplicates { DuplicatePanel(model: model) }
-            dropArea
-            if !model.selected.isEmpty { SelectionBar(model: model) }
-            status
-        }
-        .padding(.horizontal, 30)
-        .padding(.top, 49)
-        .padding(.bottom, 18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay {
-            if dropActive && model.canImport {
-                RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, lineWidth: 3).allowsHitTesting(false)
+            if model.imports.running || model.imports.report != nil {
+                importStatus
+                    .padding(.leading, LiquidLayout.contentLeading)
+                    .padding(.trailing, LiquidLayout.contentTrailing)
+                    .padding(.top, LiquidLayout.contentTop)
+            }
+            if model.scope == .duplicates {
+                DuplicatesView(model: model)
+            } else {
+                dropArea
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            statusBar
+        }
+        .overlay {
+            if dropActive && model.canImport {
+                RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, lineWidth: 3)
+                    .padding(.leading, LiquidLayout.contentLeading)
+                    .padding(.trailing, LiquidLayout.contentTrailing)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var statusBar: some View {
+        status
+            .padding(.leading, LiquidLayout.contentLeading)
+            .padding(.trailing, LiquidLayout.contentTrailing)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity)
+            .background { BottomStatusBarBackdrop() }
     }
 
     @ViewBuilder private var dropArea: some View {
@@ -93,30 +130,146 @@ struct GalleryView: View {
         model.importURLs(urls)
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Text(model.title).font(.system(size: 29, weight: .bold)).lineLimit(1)
-            if model.loading || model.deleting { ProgressView().controlSize(.small) }
-            Spacer()
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索图片、角色或标签", text: $model.query).textFieldStyle(.plain)
-                if !model.query.isEmpty {
-                    Button("清除", systemImage: "xmark.circle.fill") { model.query = "" }
-                        .buttonStyle(.plain).labelStyle(.iconOnly)
+    @ToolbarContentBuilder private var galleryToolbar: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .navigation) {
+                Color.clear
+                    .frame(width: LiquidLayout.toolbarTitleLeading, height: 1)
+                    .accessibilityHidden(true)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .navigation) {
+                Color.clear
+                    .frame(width: LiquidLayout.toolbarTitleLeading, height: 1)
+                    .accessibilityHidden(true)
+            }
+        }
+        if model.page == .gallery {
+            if !model.selected.isEmpty {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    selectionToolbarActions
                 }
-            }.padding(.horizontal, 12).frame(width: 236, height: 32)
-                .background(.primary.opacity(0.055), in: .capsule)
-            if model.scope.acceptsImports {
-                Button("从剪贴板导入", systemImage: "clipboard", action: { model.pasteImages(from: .general) })
-                    .labelStyle(.iconOnly).controlSize(.large)
-                    .help("从剪贴板导入图片（⌥⌘V）")
-                    .keyboardShortcut("v", modifiers: [.option, .command])
-                    .disabled(!model.canImport)
-                Button("导入图片", systemImage: "plus", action: chooseFiles)
-                    .modifier(ImportButtonStyle()).controlSize(.large)
-                    .disabled(!model.canImport)
-                    .keyboardShortcut("i")
+            } else if model.scope.acceptsImports {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    clipboardToolbarButton
+                    importToolbarButton
+                }
+            }
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.fixed)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                searchToolbarField
+            }
+        }
+    }
+
+    private var searchFieldWidth: CGFloat {
+        model.selected.isEmpty ? 196 : 140
+    }
+
+    private var searchToolbarField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("搜索图片、角色或标签", text: $model.query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13.5))
+                .frame(width: searchFieldWidth)
+            if !model.query.isEmpty {
+                Button("清除", systemImage: "xmark.circle.fill") { model.query = "" }
+                    .buttonStyle(.plain).labelStyle(.iconOnly)
+                    .foregroundStyle(.secondary)
+                    .help("清除搜索")
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .frame(height: 24)
+    }
+
+    private var clipboardToolbarButton: some View {
+        Button { model.pasteImages(from: .general) } label: {
+            Label("从剪贴板导入图片", systemImage: "clipboard")
+                .labelStyle(.iconOnly)
+        }
+        .help("从剪贴板导入图片（⌥⌘V）")
+        .accessibilityLabel("从剪贴板导入图片")
+        .keyboardShortcut("v", modifiers: [.option, .command])
+        .disabled(!model.canImport)
+    }
+
+    private var importToolbarButton: some View {
+        Button("导入图片", systemImage: "plus", action: chooseFiles)
+            .labelStyle(.titleAndIcon)
+            .disabled(!model.canImport)
+            .keyboardShortcut("i")
+            .help("导入图片")
+    }
+
+    @ViewBuilder private var selectionToolbarActions: some View {
+        if model.scope == .trash {
+            toolbarAction("恢复图片", icon: "arrow.uturn.backward") { model.edit(.trash(false)) }
+            toolbarAction("永久删除", icon: "trash", destructive: true) { model.pendingDeletion = model.selected }
+        } else {
+            let favorite = model.selection.allSatisfy(\.favorite)
+            let pinned = model.selection.allSatisfy(\.pinned)
+            toolbarAction(favorite ? "取消收藏" : "收藏", icon: favorite ? "heart.fill" : "heart") {
+                model.edit(.favorite(!favorite))
+            }
+            toolbarAction(pinned ? "取消置顶" : "置顶", icon: pinned ? "pin.fill" : "pin") {
+                model.edit(.pin(!pinned))
+            }
+            groupToolbarMenu
+            tagToolbarButton
+            toolbarAction("移到最近删除", icon: "trash", destructive: true) { model.requestTrash() }
+        }
+        toolbarAction("取消选择", icon: "xmark") { model.selected.removeAll() }
+    }
+
+    private func toolbarAction(_ title: String, icon: String, destructive: Bool = false,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .labelStyle(.iconOnly)
+                .foregroundStyle(destructive ? Color.red : Color.primary)
+        }
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    private var groupToolbarMenu: some View {
+        Menu {
+            ForEach(model.index.groups) { group in
+                Button("添加至「\(group.title)」") { model.edit(.add(group.id)) }
+            }
+            if let group = model.scope.groupID {
+                Divider()
+                if let id = model.selected.first, model.selected.count == 1 {
+                    Button("设为分组封面") { model.write { try await $0.setCover(group: group, item: id) } }
+                }
+                Button("从当前分组移除") { model.edit(.remove(group)) }
+            }
+        } label: {
+            Label("分组", systemImage: "folder")
+        }
+        .disabled(model.index.groups.isEmpty && model.scope.groupID == nil)
+        .help("移动到分组")
+        .accessibilityLabel("分组")
+    }
+
+    private var tagToolbarButton: some View {
+        Button { model.beginTagEditing() } label: {
+            Label("标签", systemImage: "tag")
+                .labelStyle(.iconOnly)
+        }
+        .help("编辑标签")
+        .accessibilityLabel("标签")
+        .popover(isPresented: $model.tagEditorVisible, arrowEdge: .bottom) {
+            if let editor = model.tagEditor {
+                TagEditorView(model: model, editor: editor)
             }
         }
     }
@@ -146,54 +299,60 @@ struct GalleryView: View {
                         GalleryTile(model: model, item: item, size: tileSize)
                     }
                 }
-            }.padding(3)
+            }
+            .padding(.top, LiquidLayout.contentTop)
+            .padding(.bottom, 6)
         }
+        // The grid scroll view spans the whole window, while the initial grid stays aligned
+        // to the right of the edge-to-edge glass sidebar via the scroll content margin.
+        .contentMargins(.leading, LiquidLayout.contentLeading, for: .scrollContent)
+        .contentMargins(.trailing, LiquidLayout.contentTrailing, for: .scrollContent)
         .id("\(model.scope)-\(model.query)")
         .overlay {
             if model.items.isEmpty && !model.loading {
-                if !model.query.isEmpty {
-                    ContentUnavailableView.search(text: model.query)
-                } else if model.scope == .all || model.scope.groupID != nil {
-                    ContentUnavailableView {
-                        Label("将图片拖到这里", systemImage: "photo.on.rectangle.angled")
-                    } description: {
-                        Text("支持 GIF、PNG 和 JPEG，可一次选择多张。")
-                    } actions: {
-                        Button("选择图片…", action: chooseFiles).disabled(!model.canImport)
-                    }
-                } else {
-                    ContentUnavailableView(model.scope == .duplicates ? "没有重复导入记录" : "这里还没有图片",
-                                           systemImage: model.scope.symbol)
-                }
+                emptyState
+                    .padding(.leading, LiquidLayout.contentLeading)
+                    .padding(.trailing, LiquidLayout.contentTrailing)
             }
         }
     }
 
-    private var status: some View {
-        HStack(spacing: 12) {
-            Button(model.selected.count == model.items.count && !model.items.isEmpty ? "取消选择" : "全选") {
-                model.selected = model.selected.count == model.items.count ? [] : Set(model.items.map(\.id))
-            }.buttonStyle(.link).disabled(model.items.isEmpty)
-            Text("共 \(model.items.count) 张").foregroundStyle(.secondary)
-            Spacer()
-            Image(systemName: "square.grid.3x3")
-            Slider(value: $tileSize, in: 90...190).frame(width: 100).accessibilityLabel("缩略图大小")
-            Image(systemName: "square.grid.2x2")
-        }.font(.callout)
-    }
-}
-
-private struct ImportButtonStyle: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            content.buttonStyle(.glassProminent)
+    @ViewBuilder private var emptyState: some View {
+        if !model.query.isEmpty {
+            ContentUnavailableView.search(text: model.query)
+        } else if model.scope == .all || model.scope.groupID != nil {
+            ContentUnavailableView {
+                Label("将图片拖到这里", systemImage: "photo.on.rectangle.angled")
+            } description: {
+                Text("支持 GIF、PNG 和 JPEG，可一次选择多张。")
+            } actions: {
+                Button("选择图片…", action: chooseFiles).disabled(!model.canImport)
+            }
         } else {
-            content.buttonStyle(.borderedProminent)
+            ContentUnavailableView(model.scope == .duplicates ? "没有重复文件" : "这里还没有图片",
+                                   systemImage: model.scope.symbol)
         }
-        #else
-        content.buttonStyle(.borderedProminent)
-        #endif
+    }
+
+    private var status: some View {
+        HStack(spacing: 8) {
+            if model.selected.isEmpty {
+                Button("全选") {
+                    model.selected = Set(model.items.map(\.id))
+                }
+                .buttonStyle(.link)
+                .disabled(model.items.isEmpty)
+                Text("· 共 \(model.items.count) 张").foregroundStyle(.secondary)
+            } else {
+                Text("已选 \(model.selected.count) 张").fontWeight(.medium)
+                Text("· 共 \(model.items.count) 张").foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "square.grid.3x3").foregroundStyle(.secondary)
+            Slider(value: $tileSize, in: 90...190).frame(width: 100).accessibilityLabel("缩略图大小")
+            Image(systemName: "square.grid.2x2").foregroundStyle(.secondary)
+        }
+        .font(.callout)
     }
 }
 
@@ -210,7 +369,8 @@ private struct GalleryTile: View {
         } label: {
             VStack(spacing: 5) {
                 if let file = item.media {
-                    MediaTile(file: file, playback: model.playback)
+                    MediaTile(file: file, playback: model.playback, showsBackdrop: false, verticalPadding: 0)
+                        .padding(5)
                         .frame(height: size)
                         .overlay(alignment: .topLeading) { badges }
                         .overlay(alignment: .topTrailing) {
@@ -221,8 +381,12 @@ private struct GalleryTile: View {
                             }
                         }
                         .overlay {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(.primary.opacity(0.06), lineWidth: 0.5)
+                        }
+                        .overlay {
                             if targeted || selected {
-                                RoundedRectangle(cornerRadius: 11).stroke(.tint, lineWidth: 2)
+                                RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.tint, lineWidth: 2)
                             }
                         }
                 }
@@ -249,6 +413,10 @@ private struct GalleryTile: View {
             if model.scope != .trash {
                 Button(item.favorite ? "取消收藏" : "收藏") { model.edit(.favorite(!item.favorite), ids: [item.id]) }
                 Button(item.pinned ? "取消置顶" : "置顶") { model.edit(.pin(!item.pinned), ids: [item.id]) }
+                Button("标签…", systemImage: "tag") {
+                    if !model.selected.contains(item.id) { model.selected = [item.id] }
+                    model.beginTagEditing()
+                }
                 if let group = model.scope.groupID {
                     Button("设为分组封面") { model.write { try await $0.setCover(group: group, item: item.id) } }
                     Button("从分组移除") { model.edit(.remove(group), ids: [item.id]) }
@@ -273,71 +441,5 @@ private struct GalleryTile: View {
             }
             .font(.caption).padding(6).background(.regularMaterial, in: .capsule).padding(7)
         }
-    }
-}
-
-private struct SelectionBar: View {
-    @Bindable var model: GalleryModel
-    var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text("已选 \(model.selected.count) 张").fontWeight(.semibold)
-                Spacer()
-                if model.scope == .trash {
-                    Button("永久删除…", systemImage: "trash", role: .destructive) {
-                        model.pendingDeletion = model.selected
-                    }
-                    Button("恢复图片", systemImage: "arrow.uturn.backward") { model.edit(.trash(false)) }
-                } else {
-                    let favorite = model.selection.allSatisfy(\.favorite)
-                    let pinned = model.selection.allSatisfy(\.pinned)
-                    Button(favorite ? "取消收藏" : "收藏", systemImage: favorite ? "heart.fill" : "heart") {
-                        model.edit(.favorite(!favorite))
-                    }
-                    Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.fill" : "pin") {
-                        model.edit(.pin(!pinned))
-                    }
-                    Menu("分组") {
-                        ForEach(model.index.groups) { group in
-                            Button("添加至「\(group.title)」") { model.edit(.add(group.id)) }
-                        }
-                        if let group = model.scope.groupID {
-                            Divider()
-                            if let id = model.selected.first, model.selected.count == 1 {
-                                Button("设为分组封面") { model.write { try await $0.setCover(group: group, item: id) } }
-                            }
-                            Button("从当前分组移除") { model.edit(.remove(group)) }
-                        }
-                    }.fixedSize().disabled(model.index.groups.isEmpty)
-                    Button("移到最近删除", systemImage: "trash", role: .destructive) { model.edit(.trash(true)) }
-                        .labelStyle(.iconOnly).foregroundStyle(Color.red).help("移到最近删除，可恢复")
-                }
-                Button("取消选择", systemImage: "xmark") { model.selected.removeAll() }.labelStyle(.iconOnly).foregroundStyle(Color.primary.opacity(0.74))
-            }
-            if model.scope != .trash {
-                HStack {
-                    TextField("多个标签用逗号分隔", text: $model.tagText).textFieldStyle(.roundedBorder)
-                        .onSubmit { if !model.tagText.isEmpty { model.applyTags(remove: false) } }
-                    Button("添加标签") { model.applyTags(remove: false) }.disabled(model.tagText.isEmpty)
-                    Button("移除标签") { model.applyTags(remove: true) }.disabled(model.tagText.isEmpty)
-                }
-            }
-        }
-        .padding(14)
-        .modifier(GlassBar())
-    }
-}
-
-struct GlassBar: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            content.background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: 18)) }
-        } else {
-            content.background(.regularMaterial, in: .rect(cornerRadius: 18))
-        }
-        #else
-        content.background(.regularMaterial, in: .rect(cornerRadius: 18))
-        #endif
     }
 }

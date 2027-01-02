@@ -59,28 +59,62 @@ actor LibraryStore {
             try db.run("BEGIN IMMEDIATE")
             var moved: URL?
             do {
-                var existing: String?
-                try db.run("SELECT item_id FROM media WHERE sha256 = ?", [staged.hash]) {
-                    existing = String(cString: sqlite3_column_text($0, 0))
+                var existing: (id: String, content: String, kind: String,
+                               width: Int, height: Int, bytes: Int, frames: Int)?
+                try db.run("""
+                    SELECT m.item_id, i.content, i.kind, m.width, m.height, m.byte_count, m.frames
+                    FROM media m JOIN items i ON i.id=m.item_id
+                    WHERE m.sha256=?
+                    ORDER BY CASE WHEN m.trashed_at IS NULL THEN 0 ELSE 1 END,
+                             m.imported_at ASC, m.rowid ASC LIMIT 1
+                    """, [staged.hash]) { row in
+                    existing = (String(cString: sqlite3_column_text(row, 0)),
+                                String(cString: sqlite3_column_text(row, 1)),
+                                String(cString: sqlite3_column_text(row, 2)),
+                                Int(sqlite3_column_int64(row, 3)),
+                                Int(sqlite3_column_int64(row, 4)),
+                                Int(sqlite3_column_int64(row, 5)),
+                                Int(sqlite3_column_int64(row, 6)))
                 }
-                let id = existing ?? UUID().uuidString
-                guard UUID(uuidString: id) != nil else { throw MediaError.unavailable }
-                let filename = id + "." + staged.kind.rawValue
-                let destination = mediaDirectory.appendingPathComponent(filename)
                 let result: ImportResult
-                if existing != nil {
-                    if FileManager.default.contentsEqual(atPath: destination.path, andPath: staged.file.path) {
-                        result = .duplicate
-                    } else {
-                        if FileManager.default.fileExists(atPath: destination.path) {
-                            _ = try FileManager.default.replaceItemAt(destination, withItemAt: staged.file)
+                if let existing {
+                    let destination = mediaDirectory.appendingPathComponent(existing.content)
+                    let fm = FileManager.default
+                    if fm.fileExists(atPath: destination.path) {
+                        if fm.contentsEqual(atPath: destination.path, andPath: staged.file.path) {
+                            // Same bytes: keep the shared physical file and add an independent
+                            // record with its own UUID so duplicates can be reviewed and merged.
+                            let id = UUID().uuidString
+                            try db.run("INSERT INTO items(id, kind, content, aliases) VALUES (?, ?, ?, ?)",
+                                       [id, existing.kind, existing.content, staged.name])
+                            try db.run("""
+                                INSERT INTO media(item_id, sha256, width, height, byte_count, frames, imported_at)
+                                VALUES (?, ?, ?, ?, ?, ?, ?)
+                                """, [id, staged.hash, String(existing.width), String(existing.height),
+                                      String(existing.bytes), String(existing.frames),
+                                      String(Date().timeIntervalSince1970)])
+                            try db.run("INSERT INTO memberships VALUES ('media', ?, last_insert_rowid())", [id])
+                            if let groupID { try db.addMember(id, to: groupID) }
+                            result = .duplicate
                         } else {
-                            try FileManager.default.moveItem(at: staged.file, to: destination)
+                            // The managed copy does not match its recorded digest; repair it in place.
+                            _ = try fm.replaceItemAt(destination, withItemAt: staged.file)
+                            try db.run("INSERT OR REPLACE INTO local_index(item_id) VALUES (?)", [existing.id])
+                            if let groupID { try db.addMember(existing.id, to: groupID) }
+                            result = .repaired
                         }
-                        try db.run("INSERT OR REPLACE INTO local_index(item_id) VALUES (?)", [id])
+                    } else {
+                        try fm.createDirectory(at: mediaDirectory, withIntermediateDirectories: true)
+                        try fm.moveItem(at: staged.file, to: destination)
+                        try db.run("UPDATE media SET trashed_at=NULL WHERE item_id=?", [existing.id])
+                        try db.run("INSERT OR REPLACE INTO local_index(item_id) VALUES (?)", [existing.id])
+                        if let groupID { try db.addMember(existing.id, to: groupID) }
                         result = .repaired
                     }
                 } else {
+                    let id = UUID().uuidString
+                    let filename = id + "." + staged.kind.rawValue
+                    let destination = mediaDirectory.appendingPathComponent(filename)
                     try db.run("INSERT INTO items(id, kind, content, aliases) VALUES (?, ?, ?, ?)",
                                [id, staged.kind.rawValue, filename, staged.name])
                     try db.run("""
@@ -91,17 +125,8 @@ actor LibraryStore {
                     try db.run("INSERT INTO memberships VALUES ('media', ?, last_insert_rowid())", [id])
                     try FileManager.default.moveItem(at: staged.file, to: destination)
                     moved = destination
+                    if let groupID { try db.addMember(id, to: groupID) }
                     result = .added
-                }
-                if result == .duplicate {
-                    try db.run("""
-                        INSERT INTO duplicates(item_id, filename, hits) VALUES (?, ?, 1)
-                        ON CONFLICT(item_id, filename) DO UPDATE SET hits = hits + 1
-                        """, [id, staged.name])
-                }
-                try db.run("UPDATE media SET trashed_at = NULL WHERE item_id = ? AND trashed_at IS NOT NULL", [id])
-                if let groupID {
-                    try db.addMember(id, to: groupID)
                 }
                 try db.run("COMMIT")
                 return result
@@ -135,13 +160,21 @@ actor LibraryStore {
             """
         if filtering { sql += " LEFT JOIN local_index x ON x.item_id=i.id" }
         sql += " WHERE 1"
-        let values = [scope.groupID ?? "media"]
+        var values = [scope.groupID ?? "media"]
         sql += scope == .trash ? " AND m.trashed_at IS NOT NULL" : " AND m.trashed_at IS NULL"
         switch scope {
         case .favorites: sql += " AND i.favorite=1"
         case .pinned: sql += " AND i.pinned=1"
         case .ungrouped: sql += " AND NOT EXISTS (SELECT 1 FROM memberships WHERE item_id=i.id AND group_id!='media')"
-        case .duplicates: sql += " AND EXISTS (SELECT 1 FROM duplicates WHERE item_id=i.id)"
+        case .duplicates:
+            sql += """
+                 AND m.sha256 IN (SELECT sha256 FROM media
+                                   WHERE trashed_at IS NULL
+                                   GROUP BY sha256 HAVING count(*) > 1)
+                """
+        case .tag(let name):
+            sql += " AND EXISTS (SELECT 1 FROM item_tags t WHERE t.item_id=i.id AND t.tag=?)"
+            values.append(name)
         default: break
         }
         if recent { sql += " AND u.last_used IS NOT NULL" }
@@ -171,7 +204,8 @@ actor LibraryStore {
         let sql = """
             SELECT i.id, i.kind, i.aliases, m.sha256, m.byte_count, m.frames,
                    i.favorite, i.pinned, (SELECT group_concat(tag, char(10)) FROM item_tags WHERE item_id=i.id),
-                   (SELECT sum(hits) FROM duplicates WHERE item_id=i.id)
+                   (SELECT count(*) FROM media m2 WHERE m2.sha256=m.sha256 AND m2.trashed_at IS NULL
+                     AND m2.item_id!=m.item_id), i.content
             FROM media m JOIN items i ON m.item_id = i.id
             WHERE i.id IN (\(parameters))
             """
@@ -180,7 +214,7 @@ actor LibraryStore {
             func string(_ col: Int32) -> String { String(cString: sqlite3_column_text(row, col)) }
             let id = string(0)
             guard UUID(uuidString: id) != nil, let kind = MediaKind(rawValue: string(1)) else { return }
-            let file = MediaFile(id: id, url: mediaDirectory.appendingPathComponent(id + "." + kind.rawValue),
+            let file = MediaFile(id: id, url: mediaDirectory.appendingPathComponent(string(10)),
                                  kind: kind, hash: string(3), bytes: Int(sqlite3_column_int64(row, 4)),
                                  frames: Int(sqlite3_column_int64(row, 5)))
             let tags = sqlite3_column_type(row, 8) == SQLITE_NULL ? [] : string(8).components(separatedBy: "\n")
@@ -257,7 +291,9 @@ final class Database {
     }
 
     func migrate() throws {
-        try run("PRAGMA foreign_keys = ON")
+        // Turning enforcement off lets the v6 migration rebuild `media` without cascading
+        // into `local_index`. Enforcement is restored before migrate() returns.
+        try run("PRAGMA foreign_keys = OFF")
         try run("BEGIN IMMEDIATE")
         do {
             var version: Int32 = 0
@@ -328,13 +364,35 @@ final class Database {
                 try run("PRAGMA user_version = 4")
                 fallthrough
             case 4:
+                try run("""
+                    CREATE TABLE IF NOT EXISTS tags(
+                      name TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,
+                      color TEXT NOT NULL,
+                      position INTEGER NOT NULL)
+                    """)
+                let existing = try strings("SELECT DISTINCT tag FROM item_tags ORDER BY tag COLLATE NOCASE")
+                for (index, name) in existing.enumerated() {
+                    let color = TagColor.allCases[index % TagColor.allCases.count].rawValue
+                    try run("INSERT OR IGNORE INTO tags(name,color,position) VALUES (?,?,?)",
+                            [name, color, String(index)])
+                }
+                try run("PRAGMA user_version = 5")
+                fallthrough
+            case 5:
+                try rebuildMediaForSharedFiles()
+                try migrateDuplicateLog()
+                try run("PRAGMA user_version = 6")
+                fallthrough
+            case 6:
                 try checkIndexRevision()
             default: throw Failure(message: "Unsupported database version \(version)")
             }
             try run("COMMIT")
         } catch {
             try? run("ROLLBACK")
+            try? run("PRAGMA foreign_keys = ON")
             throw error
         }
+        try run("PRAGMA foreign_keys = ON")
     }
 }

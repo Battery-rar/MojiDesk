@@ -18,27 +18,64 @@ struct MainLoginItem: LoginItem {
 
 @MainActor @Observable
 final class SettingsModel {
+    static let interceptKey = "interceptSystemEmojiShortcut"
     private let login: any LoginItem
     private let cache: ThumbnailCache
+    private let defaults: UserDefaults
+    private let permissionStatus: () -> SystemShortcutInterceptor.PermissionStatus
     private(set) var status: SMAppService.Status
     private(set) var authorized = false
+    private(set) var interceptEnabled = false
+    private(set) var interceptPermission = SystemShortcutInterceptor.PermissionStatus(accessibility: false,
+                                                                                      inputMonitoring: false)
+    var permissionPrompt: SystemShortcutInterceptor.PermissionStatus?
     private(set) var updating = false
     private(set) var clearing = false
     private(set) var cacheSize: Int?
     var error: String?
     var requested: Bool { status == .enabled || status == .requiresApproval }
 
-    init(login: any LoginItem = MainLoginItem(), cache: ThumbnailCache = .shared) {
+    init(login: any LoginItem = MainLoginItem(), cache: ThumbnailCache = .shared,
+         defaults: UserDefaults = .standard,
+         permissionStatus: @escaping () -> SystemShortcutInterceptor.PermissionStatus = {
+             SystemShortcutInterceptor.permissionStatus
+         }) {
         self.login = login
         self.cache = cache
+        self.defaults = defaults
+        self.permissionStatus = permissionStatus
         self.status = login.status
+        self.interceptEnabled = defaults.bool(forKey: Self.interceptKey)
+        self.interceptPermission = permissionStatus()
     }
 
     func refresh() async {
         status = login.status
         authorized = PasteService.authorized
+        interceptPermission = permissionStatus()
+        let saved = defaults.bool(forKey: Self.interceptKey)
+        if saved && !interceptPermission.isAuthorized {
+            // Permission was revoked or the preference predates authorization: fall back.
+            defaults.set(false, forKey: Self.interceptKey)
+            interceptEnabled = false
+            NotificationCenter.default.post(name: .shortcutSettingsDidChange, object: nil)
+        } else {
+            interceptEnabled = saved
+        }
         do { cacheSize = try await cache.diskBytes() }
         catch { self.error = error.localizedDescription }
+    }
+
+    func setIntercept(_ on: Bool) {
+        interceptPermission = permissionStatus()
+        if on && !interceptPermission.isAuthorized {
+            interceptEnabled = false
+            permissionPrompt = interceptPermission
+            return
+        }
+        interceptEnabled = on
+        defaults.set(on, forKey: Self.interceptKey)
+        NotificationCenter.default.post(name: .shortcutSettingsDidChange, object: nil)
     }
 
     func setLogin(_ on: Bool) async {
@@ -87,15 +124,13 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("设置").font(.system(size: 29, weight: .bold))
-                .padding(.leading, 31).padding(.top, 49)
             Picker("设置分类", selection: $pane) {
                 ForEach(SettingsPane.allCases, id: \.self) { option in
                     Label(option.rawValue, systemImage: option.icon).tag(option)
                 }
             }
             .labelsHidden().pickerStyle(.segmented).controlSize(.large)
-            .padding(.horizontal, 31).padding(.top, 20)
+            .padding(.horizontal, 11).padding(.top, LiquidLayout.contentTop)
             Form {
                 switch pane {
                 case .general: general
@@ -110,9 +145,14 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .padding(.horizontal, 11)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.leading, LiquidLayout.contentLeading - 11)
+        .padding(.trailing, LiquidLayout.contentTrailing - 11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .task(id: pane) { await model.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.refresh() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .shortcutSettingsDidChange)) { _ in
             Task { await model.refresh() }
         }
         .alert("清理所有缩略图缓存？", isPresented: $confirm) {
@@ -125,6 +165,26 @@ struct SettingsView: View {
               set: { if !$0 { model.error = nil } })) {
             Button("好") { model.error = nil }
         } message: { Text(model.error ?? "") }
+        .alert("需要系统权限", isPresented: Binding(get: { model.permissionPrompt != nil },
+              set: { if !$0 { model.permissionPrompt = nil } })) {
+            if let prompt = model.permissionPrompt {
+                if prompt.missingInputMonitoring {
+                    Button("打开输入监控设置") {
+                        SystemShortcutInterceptor.requestPermissions()
+                        SystemShortcutInterceptor.openSystemSettings(for: .inputMonitoring)
+                    }
+                }
+                if prompt.missingAccessibility {
+                    Button("打开辅助功能设置") {
+                        SystemShortcutInterceptor.requestPermissions()
+                        SystemShortcutInterceptor.openSystemSettings(for: .accessibility)
+                    }
+                }
+            }
+            Button("稍后", role: .cancel) {}
+        } message: {
+            Text("接管 Control + Command + Space 需要 MojiDeck 拥有输入监控（Input Monitoring）以及辅助功能（macOS 27 中名为「设备控制与数据访问」/ Device Control and Data Access）权限。\n\n请在「系统设置 → 隐私与安全性」中为 MojiDeck 开启对应权限；未授权时会自动回退到普通全局快捷键。")
+        }
     }
 
     private var general: some View {
@@ -142,16 +202,39 @@ struct SettingsView: View {
                 }
             }
             Picker(selection: Binding(get: { key }, set: { value in
-                if let next = GlobalShortcut.Key(rawValue: value), shortcut.register(next) { key = value }
-                else { model.error = "该快捷键不可用，已保留原设置。" }
+                guard let next = GlobalShortcut.Key(rawValue: value) else { return }
+                let previous = key
+                key = value
+                if !SystemShortcutInterceptor.shared.isRunning && !shortcut.register(next) {
+                    key = previous
+                    model.error = "该快捷键不可用，已保留原设置。"
+                }
             })) {
                 ForEach(GlobalShortcut.Key.allCases, id: \.rawValue) { option in
                     Text(option.title).tag(option.rawValue)
                 }
             } label: { Label("呼出面板", systemImage: "keyboard") }
-            if shortcut.key == nil {
+            if shortcut.key == nil && !model.interceptEnabled {
                 Text("快捷键未注册，请更换组合。").foregroundStyle(.orange)
             }
+            Toggle(isOn: Binding(get: { model.interceptEnabled }, set: { model.setIntercept($0) })) {
+                Label("接管系统 Control + Command + Space", systemImage: "command")
+            }
+            if !model.interceptPermission.isAuthorized {
+                HStack(alignment: .top, spacing: 8) {
+                    Label("需要辅助功能与输入监控权限；未授权时自动回退到普通快捷键。", systemImage: "lock.shield")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("打开系统设置…") {
+                        SystemShortcutInterceptor.requestPermissions()
+                        SystemShortcutInterceptor.openSystemSettings()
+                    }
+                    .font(.caption)
+                }
+            }
+            Text("提示：如果也想用 🌐 (fn) 键呼出，可以在「系统设置 → 键盘 → 按下 🌐 键时」设为“不执行任何操作”，然后把 MojiDeck 的普通快捷键设为 Globe。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
