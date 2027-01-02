@@ -37,17 +37,16 @@ final class OrganizationTests: XCTestCase {
         } catch { XCTAssertTrue(error is LibraryIssue) }
     }
 
-    func testTagsPinsFavoriteTrashAndRollback() async throws {
+    func testTagsPinsTrashAndRollback() async throws {
         let f = try MediaFixture(self)
         let db = f.store
         let a = try await f.imported(.gif)
         let b = try await f.imported(.png)
         let ids: Set = [a.id, b.id]
         try await db.edit(ids, .tags(["Celebration", "开心", "开心"], remove: false))
-        try await db.edit(ids, .favorite(true))
         try await db.edit([a.id], .pin(true))
-        let found = try await db.testSnapshot(query: "开心 celebration", scope: .favorites)
-        XCTAssertEqual(found.entries.map(\.id), [a.id, b.id])
+        let found = try await db.testSnapshot(query: "开心 celebration", scope: .pinned)
+        XCTAssertEqual(found.entries.map(\.id), [a.id])
         XCTAssertTrue(found.entries[0].pinned)
         XCTAssertEqual(found.entries[0].tags.count, 2)
         do {
@@ -65,7 +64,7 @@ final class OrganizationTests: XCTestCase {
         try await db.edit([a.id], .trash(false))
         let pinned = try await db.testSnapshot(scope: .pinned)
         XCTAssertEqual(pinned.entries.first?.tags, ["Celebration"])
-        XCTAssertTrue(pinned.entries.first?.favorite == true)
+        XCTAssertTrue(pinned.entries.first?.pinned == true)
     }
 
     func testReorderItemsPersists() async throws {

@@ -243,11 +243,7 @@ struct GalleryView: View {
             toolbarAction("恢复图片", icon: "arrow.uturn.backward") { model.edit(.trash(false)) }
             toolbarAction("永久删除", icon: "trash", destructive: true) { model.pendingDeletion = model.selected }
         } else {
-            let favorite = model.selection.allSatisfy(\.favorite)
             let pinned = model.selection.allSatisfy(\.pinned)
-            toolbarAction(favorite ? "取消收藏" : "收藏", icon: favorite ? "heart.fill" : "heart") {
-                model.edit(.favorite(!favorite))
-            }
             toolbarAction(pinned ? "取消置顶" : "置顶", icon: pinned ? "pin.fill" : "pin") {
                 model.edit(.pin(!pinned))
             }
@@ -440,7 +436,6 @@ private struct GalleryTile: View {
         } isTargeted: { targeted = model.canReorder && $0 }
         .contextMenu {
             if model.scope != .trash {
-                Button(item.favorite ? "取消收藏" : "收藏") { model.edit(.favorite(!item.favorite), ids: [item.id]) }
                 Button(item.pinned ? "取消置顶" : "置顶") { model.edit(.pin(!item.pinned), ids: [item.id]) }
                 Button("标签…", systemImage: "tag") {
                     if !model.selected.contains(item.id) { model.selected = [item.id] }
@@ -463,10 +458,9 @@ private struct GalleryTile: View {
     }
 
     @ViewBuilder private var badges: some View {
-        if item.favorite || item.pinned {
+        if item.pinned {
             HStack(spacing: 4) {
-                if item.pinned { Image(systemName: "pin.fill") }
-                if item.favorite { Image(systemName: "heart.fill").foregroundStyle(.pink) }
+                Image(systemName: "pin.fill")
             }
             .font(.caption).padding(6).background(.regularMaterial, in: .capsule).padding(7)
         }

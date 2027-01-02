@@ -11,7 +11,6 @@ struct DuplicateRecord: Identifiable, Sendable {
     let bytes: Int
     let frames: Int
     let importedAt: Date
-    let favorite: Bool
     let pinned: Bool
     let tags: [String]
     let groups: [String]
@@ -42,7 +41,7 @@ extension LibraryStore {
         let db = try database()
         var grouped: [String: [DuplicateRecord]] = [:]
         try db.run("""
-            SELECT i.id, i.content, i.aliases, i.kind, i.favorite, i.pinned,
+            SELECT i.id, i.content, i.aliases, i.kind, i.pinned,
                    m.sha256, m.width, m.height, m.byte_count, m.frames, m.imported_at,
                    (SELECT group_concat(tag, char(10)) FROM item_tags WHERE item_id=i.id),
                    (SELECT group_concat(g.title, char(10)) FROM memberships r
@@ -56,18 +55,18 @@ extension LibraryStore {
             func string(_ col: Int32) -> String { String(cString: sqlite3_column_text(row, col)) }
             let id = string(0)
             guard UUID(uuidString: id) != nil, let kind = MediaKind(rawValue: string(3)) else { return }
-            let tags = sqlite3_column_type(row, 12) == SQLITE_NULL ? [] : string(12).components(separatedBy: "\n")
-            let groups = sqlite3_column_type(row, 13) == SQLITE_NULL ? [] : string(13).components(separatedBy: "\n")
-            let hash = string(6)
-            let bytes = Int(sqlite3_column_int64(row, 9))
-            let frames = Int(sqlite3_column_int64(row, 10))
+            let tags = sqlite3_column_type(row, 11) == SQLITE_NULL ? [] : string(11).components(separatedBy: "\n")
+            let groups = sqlite3_column_type(row, 12) == SQLITE_NULL ? [] : string(12).components(separatedBy: "\n")
+            let hash = string(5)
+            let bytes = Int(sqlite3_column_int64(row, 8))
+            let frames = Int(sqlite3_column_int64(row, 9))
             let file = MediaFile(id: id, url: mediaDirectory.appendingPathComponent(string(1)),
                                  kind: kind, hash: hash, bytes: bytes, frames: frames)
             let record = DuplicateRecord(id: id, name: string(2), kind: kind, hash: hash,
-                width: Int(sqlite3_column_int64(row, 7)), height: Int(sqlite3_column_int64(row, 8)),
+                width: Int(sqlite3_column_int64(row, 6)), height: Int(sqlite3_column_int64(row, 7)),
                 bytes: bytes, frames: frames,
-                importedAt: Date(timeIntervalSince1970: sqlite3_column_double(row, 11)),
-                favorite: sqlite3_column_int(row, 4) != 0, pinned: sqlite3_column_int(row, 5) != 0,
+                importedAt: Date(timeIntervalSince1970: sqlite3_column_double(row, 10)),
+                pinned: sqlite3_column_int(row, 4) != 0,
                 tags: tags.sorted(), groups: groups.sorted(), file: file)
             grouped[hash, default: []].append(record)
         }
@@ -117,13 +116,12 @@ extension LibraryStore {
                         """, [plan.keepID, duplicateID])
                     // Preserve a group cover if the duplicate was chosen as the cover.
                     try db.run("UPDATE groups SET cover_id=? WHERE cover_id=?", [plan.keepID, duplicateID])
-                    // Union favorite and pinned state.
+                    // Union pinned state.
                     try db.run("""
                         UPDATE items SET
-                          favorite = favorite | COALESCE((SELECT favorite FROM items WHERE id=?), 0),
                           pinned = pinned | COALESCE((SELECT pinned FROM items WHERE id=?), 0)
                         WHERE id=?
-                        """, [duplicateID, duplicateID, plan.keepID])
+                        """, [duplicateID, plan.keepID])
                     // Move only this duplicate record to trash; the shared file stays intact.
                     try db.run("UPDATE media SET trashed_at=? WHERE item_id=? AND trashed_at IS NULL",
                                [now, duplicateID])

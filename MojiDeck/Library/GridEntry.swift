@@ -2,7 +2,6 @@ import SwiftUI
 
 struct MediaReference: Sendable {
     let id: String
-    let favorite: Bool
     let pinned: Bool
     let lastUsed: Date
     var score: Double = 0
@@ -59,7 +58,6 @@ final class MediaBatch {
 
 struct GridEntry: Identifiable {
     let id: String
-    let favorite: Bool
     let pinned: Bool
     let lastUsed: Date
     let score: Double
@@ -77,7 +75,6 @@ struct GridEntry: Identifiable {
     init(text: DeckItem, lastUsed: Date, score: Double = 0) {
         self.score = score
         id = text.id
-        favorite = text.favorite
         pinned = text.pinned
         self.lastUsed = lastUsed
         batch = nil
@@ -87,7 +84,6 @@ struct GridEntry: Identifiable {
     private init(_ reference: MediaReference, batch: MediaBatch) {
         score = reference.score
         id = reference.id
-        favorite = reference.favorite
         pinned = reference.pinned
         lastUsed = reference.lastUsed
         self.batch = batch

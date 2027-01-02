@@ -33,7 +33,7 @@ struct GallerySidebar: View {
                     SidebarChoice(name: "主页", active: model.page == .dashboard, action: { model.page = .dashboard }) {
                         Image(systemName: "house.fill").foregroundStyle(.tint)
                     }
-                    ForEach([MediaScope.all, .pinned, .favorites, .ungrouped], id: \.self) { scope in
+                    ForEach([MediaScope.all, .pinned, .ungrouped], id: \.self) { scope in
                         row(scope, name: scope.label) {
                             Image(systemName: scope.symbol).foregroundStyle(.tint)
                         }

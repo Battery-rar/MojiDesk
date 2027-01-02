@@ -11,7 +11,7 @@ struct DuplicatesView: View {
                     ContentUnavailableView {
                         Label("没有重复文件", systemImage: "square.on.square")
                     } description: {
-                        Text("导入相同内容的图片后，这里会按内容分组显示保留项与重复副本，可合并角色分组、标签、收藏和置顶后再清理。")
+                        Text("导入相同内容的图片后，这里会按内容分组显示保留项与重复副本，可合并角色分组、标签和置顶后再清理。")
                     }
                     .frame(maxWidth: .infinity, minHeight: 320)
                 } else {
@@ -47,7 +47,7 @@ struct DuplicatesView: View {
         } message: { hashes in
             let groups = model.duplicateGroups.filter { hashes.contains($0.hash) }
             let copies = groups.reduce(0) { $0 + $1.duplicates.count }
-            Text("将把 \(copies) 张副本的角色分组、标签、收藏和置顶合并到每组保留项，然后把副本移到最近删除。共 \(groups.count) 组。")
+            Text("将把 \(copies) 张副本的角色分组、标签和置顶合并到每组保留项，然后把副本移到最近删除。共 \(groups.count) 组。")
         }
         .alert("每组至少保留 1 张图片", isPresented: Binding(
             get: { model.duplicateTrashWarning != nil },
@@ -76,7 +76,7 @@ struct DuplicatesView: View {
                     pendingMerge = [group.hash]
                 }
                 .buttonStyle(.bordered)
-                .help("合并副本的角色分组、标签、收藏和置顶到保留项，然后把副本移到最近删除")
+                .help("合并副本的角色分组、标签和置顶到保留项，然后把副本移到最近删除")
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 132, maximum: 176), spacing: 12, alignment: .top)],
                       spacing: 12) {

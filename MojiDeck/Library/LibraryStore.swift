@@ -144,7 +144,7 @@ actor LibraryStore {
         try Task.checkCancellation()
         let search = SearchQuery(query)
         let filtering = !search.terms.isEmpty
-        var sql = "SELECT i.id, i.favorite, i.pinned, u.last_used"
+        var sql = "SELECT i.id, i.pinned, u.last_used"
         if filtering {
             sql += """
                 , i.aliases, i.kind,
@@ -163,7 +163,6 @@ actor LibraryStore {
         var values = [scope.groupID ?? "media"]
         sql += scope == .trash ? " AND m.trashed_at IS NOT NULL" : " AND m.trashed_at IS NULL"
         switch scope {
-        case .favorites: sql += " AND i.favorite=1"
         case .pinned: sql += " AND i.pinned=1"
         case .ungrouped: sql += " AND NOT EXISTS (SELECT 1 FROM memberships WHERE item_id=i.id AND group_id!='media')"
         case .duplicates:
@@ -189,8 +188,8 @@ actor LibraryStore {
         try database().run(sql, values) { row in
             try Task.checkCancellation()
             let reference = MediaReference(id: String(cString: sqlite3_column_text(row, 0)),
-                favorite: sqlite3_column_int(row, 1) != 0, pinned: sqlite3_column_int(row, 2) != 0,
-                lastUsed: Date(timeIntervalSince1970: sqlite3_column_double(row, 3)))
+                pinned: sqlite3_column_int(row, 1) != 0,
+                lastUsed: Date(timeIntervalSince1970: sqlite3_column_double(row, 2)))
             if filtering { ranking.add(reference, row: row) }
             else { references.append(reference) }
         }
@@ -203,7 +202,7 @@ actor LibraryStore {
         let parameters = Array(repeating: "?", count: ids.count).joined(separator: ",")
         let sql = """
             SELECT i.id, i.kind, i.aliases, m.sha256, m.byte_count, m.frames,
-                   i.favorite, i.pinned, (SELECT group_concat(tag, char(10)) FROM item_tags WHERE item_id=i.id),
+                   i.pinned, (SELECT group_concat(tag, char(10)) FROM item_tags WHERE item_id=i.id),
                    (SELECT count(*) FROM media m2 WHERE m2.sha256=m.sha256 AND m2.trashed_at IS NULL
                      AND m2.item_id!=m.item_id), i.content
             FROM media m JOIN items i ON m.item_id = i.id
@@ -214,13 +213,13 @@ actor LibraryStore {
             func string(_ col: Int32) -> String { String(cString: sqlite3_column_text(row, col)) }
             let id = string(0)
             guard UUID(uuidString: id) != nil, let kind = MediaKind(rawValue: string(1)) else { return }
-            let file = MediaFile(id: id, url: mediaDirectory.appendingPathComponent(string(10)),
+            let file = MediaFile(id: id, url: mediaDirectory.appendingPathComponent(string(9)),
                                  kind: kind, hash: string(3), bytes: Int(sqlite3_column_int64(row, 4)),
                                  frames: Int(sqlite3_column_int64(row, 5)))
-            let tags = sqlite3_column_type(row, 8) == SQLITE_NULL ? [] : string(8).components(separatedBy: "\n")
+            let tags = sqlite3_column_type(row, 7) == SQLITE_NULL ? [] : string(7).components(separatedBy: "\n")
             items[id] = DeckItem(deck: .media, text: string(2), aliases: kind.rawValue, media: file,
-                favorite: sqlite3_column_int(row, 6) != 0, pinned: sqlite3_column_int(row, 7) != 0,
-                tags: tags.sorted(), duplicateCount: Int(sqlite3_column_int64(row, 9)))
+                pinned: sqlite3_column_int(row, 6) != 0,
+                tags: tags.sorted(), duplicateCount: Int(sqlite3_column_int64(row, 8)))
         }
         return items
     }
@@ -384,6 +383,21 @@ final class Database {
                 try run("PRAGMA user_version = 6")
                 fallthrough
             case 6:
+                // Merge the retired favorite state into pinned and remove the legacy column.
+                // Some downgraded test databases already rebuilt items without the column.
+                var hasFavorite = false
+                try run("PRAGMA table_info(items)") { row in
+                    if let text = sqlite3_column_text(row, 1), String(cString: text) == "favorite" {
+                        hasFavorite = true
+                    }
+                }
+                if hasFavorite {
+                    try run("UPDATE items SET pinned = 1 WHERE favorite = 1 AND pinned = 0")
+                    try run("ALTER TABLE items DROP COLUMN favorite")
+                }
+                try run("PRAGMA user_version = 7")
+                fallthrough
+            case 7:
                 try checkIndexRevision()
             default: throw Failure(message: "Unsupported database version \(version)")
             }

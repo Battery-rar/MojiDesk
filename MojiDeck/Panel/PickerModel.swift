@@ -97,7 +97,7 @@ final class PickerModel {
 
     var tabs: [PickerTab] {
         [.images(.pinned), .recent, .emoji, .kaomoji] + groups.map { .images(.group($0.id)) }
-            + [.images(.all), .images(.favorites), .images(.ungrouped)]
+            + [.images(.all), .images(.ungrouped)]
     }
 
     var cellHeight: CGFloat { showsMedia ? 65 : 48 }
