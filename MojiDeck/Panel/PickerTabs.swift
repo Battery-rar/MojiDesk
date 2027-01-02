@@ -4,20 +4,23 @@ struct PickerTabs: View {
     let model: PickerModel
     let focusSearch: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var leadingTab: PickerTab?
+    @State private var revealed: PickerTab?
+
+    private struct Selection: Equatable {
+        let tab: PickerTab
+        let expanded: PickerTab?
+    }
+
     private var openTab: PickerTab? { model.query.isEmpty ? model.expanded : nil }
-    private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.28) }
 
     var body: some View {
         HStack(spacing: 3) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                    HStack(spacing: 2) {
-                        ForEach(model.tabs) { tab in
-                            group(tab).id(tab)
-                        }
-                    }
-                    .animation(animation, value: openTab)
+                    PickerTabStrip(model: model, openTab: revealed, focusSearch: focusSearch)
                 }
+                .scrollPosition(id: $leadingTab, anchor: .leading)
                 .padding(.leading, 6)
                 .scrollIndicators(.hidden)
                 .mask(LinearGradient(stops: [
@@ -26,9 +29,19 @@ struct PickerTabs: View {
                     .init(color: .black, location: 0.96),
                     .init(color: .clear, location: 1)
                 ], startPoint: .leading, endPoint: .trailing))
-                .onChange(of: [model.tab.parent, openTab], initial: true) { old, new in
-                    withAnimation(old == new ? nil : animation) {
-                        proxy.scrollTo(model.tab.parent, anchor: openTab == nil ? .center : .leading)
+                .onChange(of: Selection(tab: model.tab, expanded: openTab), initial: true) { old, new in
+                    // One transaction for clicks, keyboard navigation, menu selection and search.
+                    let animated = !reduceMotion && old != new
+                    withAnimation(animated ? .easeOut(duration: 0.18) : nil) {
+                        revealed = openTab
+                        // The leading edge is independent of the animated child width.
+                        // Keep pinned and recent visible on first opening the Emoji grid.
+                        leadingTab = model.tab == .emoji && openTab == nil ? model.tabs.first : model.tab.parent
+                    } completion: {
+                        // A preceding strip can shrink while ScrollView resolves its target.
+                        // Correct only a clipped destination, after all layout changes finish.
+                        guard animated, let target = new.expanded, target == openTab, new.tab == model.tab else { return }
+                        proxy.scrollTo(target, anchor: .leading)
                     }
                 }
             }
@@ -52,7 +65,6 @@ struct PickerTabs: View {
         }
         .frame(height: 38)
         .clipShape(.capsule)
-        .clipped()
         .background(.primary.opacity(0.05), in: .capsule)
     }
 
@@ -62,72 +74,106 @@ struct PickerTabs: View {
             focusSearch()
         }
     }
+}
 
-    @ViewBuilder private func group(_ tab: PickerTab) -> some View {
-        if tab.children.isEmpty {
-            button(tab).layoutPriority(1)
-        } else {
-            let open = openTab == tab
-            let children = model.children(of: tab)
-            let width: CGFloat = children.count > 4 ? 51 : 63
-            HStack(spacing: 0) {
-                button(tab).layoutPriority(1)
-                if open {
-                    HStack(spacing: 0) {
-                        Divider().frame(height: 14).padding(.horizontal, 3)
-                        ForEach(children) { child in
-                            // Keep each child's icon + label in one indivisible button
-                            // container so every part moves and fades as a single unit.
-                            button(child, compact: children.count > 4)
-                                .frame(width: width)
-                                .id(child)
-                                .layoutPriority(1)
-                        }
-                    }
-                    .fixedSize()
-                    .clipped()
-                    .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .leading)))
-                    .allowsHitTesting(true)
-                }
+// Keep both child strips mounted, even at zero width. SwiftUI interpolates the two
+// reveal fractions together, so reversing mid-flight cannot leave a departing copy.
+private struct PickerTabStrip: View, Animatable {
+    let model: PickerModel
+    let openTab: PickerTab?
+    let focusSearch: () -> Void
+    private let groups: [String: RoleGroup]
+    private let kaomojiChildren: [PickerTab]
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat>
+
+    init(model: PickerModel, openTab: PickerTab?, focusSearch: @escaping () -> Void) {
+        self.model = model
+        self.openTab = openTab
+        groups = Dictionary(uniqueKeysWithValues: model.groups.map { ($0.id, $0) })
+        kaomojiChildren = model.children(of: .kaomoji)
+        self.focusSearch = focusSearch
+        animatableData = AnimatablePair(openTab == .emoji ? 1 : 0, openTab == .kaomoji ? 1 : 0)
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(model.tabs) { tab in
+                group(tab).id(tab)
             }
-            .clipped()
-            .background(.tint.opacity(open ? 0.11 : 0), in: .capsule)
+        }
+        .scrollTargetLayout()
+        // Layout is evaluated at the current progress. Descendants must not start
+        // another interpolation when their position or an async cover changes.
+        .transaction { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
         }
     }
 
-    private func button(_ tab: PickerTab, compact: Bool = false) -> some View {
+    @ViewBuilder private func group(_ tab: PickerTab) -> some View {
+        if tab.children.isEmpty {
+            button(tab)
+        } else {
+            let children = tab == .kaomoji ? kaomojiChildren : tab.children
+            let cell: CGFloat = children.count > 4 ? 51 : 63
+            let fraction = min(1, max(0, tab == .emoji ? animatableData.first : animatableData.second))
+            let width = 7 + cell * CGFloat(children.count)
+            HStack(spacing: 0) {
+                button(tab)
+                HStack(spacing: 0) {
+                    Divider().frame(width: 1, height: 14).padding(.horizontal, 3)
+                    ForEach(children) { child in
+                        button(child).frame(width: cell)
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .compositingGroup()
+                .opacity(fraction)
+                .frame(width: width * fraction, height: 31, alignment: .leading)
+                .clipped()
+                .allowsHitTesting(openTab == tab && fraction == 1)
+                .accessibilityHidden(openTab != tab)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .clipped()
+            .background(.tint.opacity(0.11 * Double(fraction)), in: .capsule)
+        }
+    }
+
+    private func button(_ tab: PickerTab) -> some View {
         let active = model.tab == tab && model.query.isEmpty
-        let group = model.group(for: tab)
+        let group: RoleGroup? = if case .images(.group(let id)) = tab { groups[id] } else { nil }
         let title = group?.title ?? tab.label
         let child = tab.parent != tab
         return Button {
             model.activate(tab)
             focusSearch()
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: child ? 2 : 4) {
                 if let group {
-                    GroupIcon(group: group).frame(width: 21, height: 21)
-                } else if !compact {
+                    GroupIcon(group: group).frame(width: 21, height: 21).clipped()
+                } else {
                     Image(systemName: tab.icon)
                         .symbolVariant(tab == .images(.pinned) ? .fill : .none)
+                        .frame(width: child ? 15 : 17, height: 19)
                 }
-                if tab != .recent { Text(title).lineLimit(1) }
+                if tab != .recent {
+                    Text(title).lineLimit(1).frame(maxWidth: group == nil ? nil : 106)
+                }
                 if !tab.children.isEmpty {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 8, weight: .bold))
                         .rotationEffect(.degrees(openTab == tab ? 180 : 0))
+                        .frame(width: 7)
                 }
             }
             .font(.system(size: child ? 12 : 13, weight: .medium))
-            .frame(maxWidth: compact ? 43 : (child ? 50 : 132))
-            .padding(.horizontal, child ? 3 : 9)
-            .frame(height: 31)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(active ? Color.white : Color.primary.opacity(0.82))
-            .background {
-                if active {
-                    Capsule().fill(Color.accentColor)
-                }
-            }
+            .compositingGroup()
+            .padding(.horizontal, child ? 4 : 9)
+            .frame(height: 31)
+            .background(active ? Color.accentColor : .clear, in: .capsule)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)

@@ -85,6 +85,7 @@ struct RoleGroup: Identifiable, Equatable, Sendable {
 }
 
 struct LibraryIndex: Sendable {
+    var kaomojiCount = 0
     var groups: [RoleGroup] = []
     var tags: [TagInfo] = []
     var counts: [MediaScope: Int] = [:]
@@ -279,9 +280,11 @@ extension LibraryStore {
               sum(NOT EXISTS(SELECT 1 FROM memberships WHERE item_id=i.id AND group_id!='media')),
               (SELECT count(*) FROM (SELECT sha256 FROM media WHERE trashed_at IS NULL
                 GROUP BY sha256 HAVING count(*) > 1)),
-              (SELECT count(*) FROM media WHERE trashed_at IS NOT NULL)
+              (SELECT count(*) FROM media WHERE trashed_at IS NOT NULL),
+              (SELECT count(*) FROM memberships WHERE group_id='kaomoji')
             FROM items i JOIN media m ON i.id=m.item_id WHERE m.trashed_at IS NULL
             """) { row in
+            result.kaomojiCount = Int(sqlite3_column_int64(row, 6))
             let scopes: [MediaScope] = [.all, .favorites, .pinned, .ungrouped, .duplicates, .trash]
             for (index, scope) in scopes.enumerated() { result.counts[scope] = Int(sqlite3_column_int64(row, Int32(index))) }
         }

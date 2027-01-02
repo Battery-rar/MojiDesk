@@ -50,7 +50,7 @@
 - AppWindows 用 NSHostingController 承载两个独立 NSWindow。打开时临时切换普通应用模式，关闭最后一个窗口后释放图库视图并恢复菜单栏模式。管理窗口继续使用 LazyVGrid、单 GIF 播放器和共享缩略图缓存。macOS 26 以上在导入按钮与批量操作栏使用原生玻璃效果。
 - 角色组可以设置系统图标、单个 Emoji 和组内图片封面。侧栏拖动修改排序，网格拖动修改全部图库或当前分组内的顺序。置顶图片排在前面。移出分组时解除对应封面。删除分组只删除关联。最近删除支持恢复。确认永久删除时，按 UUID 和格式定位托管文件，暂存并校验摘要，在 SQLite 事务中删除关联记录，提交后清理文件和缩略图。启动时根据记录是否仍存在恢复或清理中断的删除。
 - 重复导入只保留文件名与命中次数。另行扫描托管目录时先排除已入库的文件，再按大小、SHA-256 和实际内容比对。用户确认后再次核对路径、文件类型、数据库归属和文件内容，只允许把额外副本移至系统废纸篓。
-- 设置窗口读取 [SMAppService 登录项](https://developer.apple.com/documentation/servicemanagement/smappservice/register%28%29) 的实际状态并展示审批提示。缓存清理只处理缩略图命名规则匹配的文件，不删除托管图片。设置沿用三种快捷键预设。
+- 设置窗口读取 [SMAppService 登录项](https://developer.apple.com/documentation/servicemanagement/smappservice/register%28%29) 的实际状态并展示审批提示。缓存清理只处理缩略图命名规则匹配的文件，不删除托管图片。普通组合键采用 Carbon，Globe 单键按需启用只读事件观察。
 - 管理窗口与设置截图来自测试宿主，测试会跳过真实快捷键注册，登录状态也取决于宿主安装位置。真实登录自启、鼠标拖放与系统废纸篓操作需手测。
 
 ### v0.3.1 · 侧栏、标签和连续滚动
@@ -69,7 +69,7 @@
 ### v0.4.1 · 侧栏、内嵌分类和图标
 
 - 图库和设置共用贴边侧栏、统一标题栏与系统窗口按钮。正文背景和侧栏材质独立，支持降低透明度。图库角色分组可以收起，保留拖放和封面。
-- PickerTabs 和 PickerModel 共享一个展开状态。Emoji 细分为表情、手势、动物和符号。颜文字按开心、低落、激动和日常划分。内置文本 ID 和原有数据不变，展开内容可通过 Tab、⇧Tab 和菜单选择。系统降低动态效果时停用展开动画。
+- PickerModel 管理展开和选中状态。PickerTabs 使用同一动画进度控制两个常驻子栏的可见宽度与透明度，每项以固定宽度合成图标与文字，外层裁切。Emoji 细分为表情、手势、动物和符号。颜文字按开心、低落、激动和日常划分。内置文本 ID 和原有数据不变，展开内容可通过 Tab、⇧Tab 和菜单选择。系统降低动态效果时停用展开动画。
 - 设置和导入按钮位于快速面板底部。图片发送方式移到「粘贴与权限」，全局偏好 imageSendMode 默认自动。图片原始数据、文件和 PNG 降级策略保持不变。
 - [应用图标](../MojiDeck/AppIcon.icon) 使用 [Icon Composer](https://developer.apple.com/icon-composer/) 格式，分为卡片、贴纸、笑脸和星光四层。构建时由 Xcode 生成 Assets.car 与 AppIcon.icns。
 
@@ -129,7 +129,7 @@
 
 ## Phase 5 · 自定义快捷键、可选接管与发布验证
 
-1. 设置页加入任意组合录制、冲突提示与恢复默认。普通全局热键独立工作。接管 ⌃⌘Space 默认关闭，不改写系统快捷键偏好。
-2. 开关开启且权限满足时才在独立 run loop 创建 [CGEventTap](https://developer.apple.com/documentation/coregraphics/cgevent/tapcreate%28tap%3Aplace%3Aoptions%3Aeventsofinterest%3Acallback%3Auserinfo%3A%29)。只匹配精确修饰键和 Space，处理成对按下与抬起、忽略长按重复，其他事件原样放行。不记录输入，不在回调查数据库、等待锁或同步等待主线程。
-3. 关闭开关、权限撤销、创建失败、超时或系统禁用时，立即停止拦截并回到普通热键。清理 tap、run loop source 和按键状态。设置页显示实际运行状态和授权路径。系统保留快捷键、受保护输入或特定版本可能阻止接管，应如实提示。
+1. 设置页支持切换组合键和 Globe 预设。接管 ⌃⌘Space 默认关闭，不改写系统快捷键偏好。
+2. 开关开启且权限满足时才在独立 run loop 创建 [CGEventTap](https://developer.apple.com/documentation/coregraphics/cgevent/tapcreate%28tap%3Aplace%3Aoptions%3Aeventsofinterest%3Acallback%3Auserinfo%3A%29)。只匹配精确修饰键和 Space，吞掉按下及重复事件，首次按下时异步切换面板，其他事件原样放行。不记录输入，不在回调查数据库、等待锁或同步等待主线程。
+3. 系统禁用时立即尝试恢复，滚动 3 秒内最多 5 次。关闭开关、权限撤销、创建或恢复失败时停止拦截并回到普通热键。清理 tap、run loop source 和按键状态。设置页显示实际运行状态和授权路径。系统保留快捷键、受保护输入或特定版本可能阻止接管，应如实提示。
 4. 在真实硬件覆盖 macOS 14、15 和 26 以上的明暗色、降低动态效果、VoiceOver、中文输入法、多显示器与全屏。比较冷启动、后台空闲、滚动万图、GIF 悬停和索引过程的内存与 CPU。验证重复切换和权限撤销期间正常键入不丢失。发布前配置稳定签名、沙箱与权限兼容性验证、开发者 ID 和公证。

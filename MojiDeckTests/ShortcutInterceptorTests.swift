@@ -1,3 +1,5 @@
+import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 import ServiceManagement
 import XCTest
@@ -17,6 +19,44 @@ final class ShortcutInterceptorTests: XCTestCase {
         XCTAssertEqual(SystemShortcutInterceptor.decision(keyCode: 49, flags: [.maskControl, .maskCommand, .maskAlphaShift, .maskSecondaryFn], isRepeat: false), .trigger)
     }
 
+    func testFilterPassesUnrelatedEventsByIdentityAndSwallowsHeldChord() throws {
+        let modifiers: [CGEventFlags] = [.maskControl, .maskCommand, .maskAlternate, .maskShift]
+        let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true))
+        var triggered = 0
+        for mask in 0..<16 {
+            var flags: CGEventFlags = []
+            for (bit, flag) in modifiers.enumerated() where mask & (1 << bit) != 0 { flags.insert(flag) }
+            event.flags = flags
+            for key in [Int64(49), 0, 48, 50, Int64(CGKeyCode.max)] {
+                event.setIntegerValueField(.keyboardEventKeycode, value: key)
+                XCTAssertEqual(event.getIntegerValueField(.keyboardEventKeycode), key)
+                for repeatValue in [Int64(0), 1] {
+                    event.setIntegerValueField(.keyboardEventAutorepeat, value: repeatValue)
+                    for type in [CGEventType.keyDown, .keyUp, .flagsChanged] {
+                        let result = SystemShortcutInterceptor.filter(type: type, event: event) { triggered += 1 }
+                        if mask == 3 && key == 49 && type == .keyDown {
+                            XCTAssertNil(result)
+                        } else {
+                            XCTAssertTrue(result?.takeUnretainedValue() === event)
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(triggered, 1)
+    }
+
+    func testRollingRecoveryLimitDoesNotResetOnOrdinaryKeys() {
+        var budget = SystemShortcutInterceptor.RecoveryBudget()
+        for attempt in 0..<5 {
+            XCTAssertTrue(budget.allow(at: 10 + Double(attempt) / 10))
+            XCTAssertEqual(SystemShortcutInterceptor.decision(keyCode: 2, flags: [], isRepeat: false), .pass)
+        }
+        XCTAssertFalse(budget.allow(at: 12.99))
+        XCTAssertTrue(budget.allow(at: 13))
+        XCTAssertFalse(budget.allow(at: 13.01))
+    }
+
     func testPermissionStatusRequiresBothGrants() {
         let none = SystemShortcutInterceptor.PermissionStatus(accessibility: false, inputMonitoring: false)
         XCTAssertFalse(none.isAuthorized)
@@ -34,7 +74,7 @@ final class ShortcutInterceptorTests: XCTestCase {
         XCTAssertFalse(both.missingInputMonitoring)
     }
 
-    func testStopIsIdempotentWithoutStartedTap() {
+    @MainActor func testStopIsIdempotentWithoutStartedTap() async {
         SystemShortcutInterceptor.shared.stop()
         SystemShortcutInterceptor.shared.stop()
         SystemShortcutInterceptor.shared.stop()
@@ -46,6 +86,19 @@ final class ShortcutSettingsTests: XCTestCase {
     final class StubLogin: LoginItem {
         var status: SMAppService.Status = .notRegistered
         func setEnabled(_ enabled: Bool) async throws {}
+    }
+
+    func testGlobeReleaseOnlyTogglesForStandalonePress() {
+        var state = GlobalShortcut.GlobePress()
+        let fn = UInt16(kVK_Function)
+        XCTAssertFalse(state.consume(type: .flagsChanged, keyCode: fn, flags: [.function]))
+        XCTAssertTrue(state.consume(type: .flagsChanged, keyCode: fn, flags: []))
+        XCTAssertFalse(state.consume(type: .flagsChanged, keyCode: fn, flags: []))
+        XCTAssertFalse(state.consume(type: .flagsChanged, keyCode: fn, flags: [.function]))
+        XCTAssertFalse(state.consume(type: .keyDown, keyCode: UInt16(kVK_LeftArrow), flags: [.function]))
+        XCTAssertFalse(state.consume(type: .flagsChanged, keyCode: fn, flags: []))
+        XCTAssertFalse(state.consume(type: .flagsChanged, keyCode: fn, flags: [.function, .command]))
+        XCTAssertFalse(state.consume(type: .flagsChanged, keyCode: fn, flags: []))
     }
 
     func testToggleRequiresPermissionAndFallsBack() async {

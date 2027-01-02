@@ -69,13 +69,18 @@ final class SettingsModel {
     func setIntercept(_ on: Bool) {
         interceptPermission = permissionStatus()
         if on && !interceptPermission.isAuthorized {
-            interceptEnabled = false
             permissionPrompt = interceptPermission
-            return
+        } else {
+            permissionPrompt = nil
         }
-        interceptEnabled = on
-        defaults.set(on, forKey: Self.interceptKey)
+        let enabled = on && interceptPermission.isAuthorized
+        defaults.set(enabled, forKey: Self.interceptKey)
         NotificationCenter.default.post(name: .shortcutSettingsDidChange, object: nil)
+        // Installation may still fail after both preflight checks pass.
+        interceptEnabled = defaults.bool(forKey: Self.interceptKey)
+        if enabled && !interceptEnabled {
+            error = "系统没有启用快捷键接管。请检查权限，退出并重新打开 MojiDeck 后再试。"
+        }
     }
 
     func setLogin(_ on: Bool) async {
@@ -170,20 +175,18 @@ struct SettingsView: View {
             if let prompt = model.permissionPrompt {
                 if prompt.missingInputMonitoring {
                     Button("打开输入监控设置") {
-                        SystemShortcutInterceptor.requestPermissions()
                         SystemShortcutInterceptor.openSystemSettings(for: .inputMonitoring)
                     }
                 }
                 if prompt.missingAccessibility {
                     Button("打开辅助功能设置") {
-                        SystemShortcutInterceptor.requestPermissions()
                         SystemShortcutInterceptor.openSystemSettings(for: .accessibility)
                     }
                 }
             }
             Button("稍后", role: .cancel) {}
         } message: {
-            Text("接管 Control + Command + Space 需要 MojiDeck 拥有输入监控（Input Monitoring）以及辅助功能（macOS 27 中名为「设备控制与数据访问」/ Device Control and Data Access）权限。\n\n请在「系统设置 → 隐私与安全性」中为 MojiDeck 开启对应权限；未授权时会自动回退到普通全局快捷键。")
+            Text("请在「系统设置 → 隐私与安全性」中为 MojiDeck 开启缺少的权限。macOS 26 请查看「辅助功能」，macOS 27 请查看「设备控制与数据访问」（Device Control and Data Access），并检查「输入监控」（Input Monitoring）。授权后回到这里重新开启接管。当前使用普通快捷键。")
         }
     }
 
@@ -203,6 +206,10 @@ struct SettingsView: View {
             }
             Picker(selection: Binding(get: { key }, set: { value in
                 guard let next = GlobalShortcut.Key(rawValue: value) else { return }
+                if next == .globe && !SystemShortcutInterceptor.permissionStatus.isAuthorized {
+                    model.error = "Globe 单键需要辅助功能和输入监控权限。请先在下方授权，或选择普通组合键。"
+                    return
+                }
                 let previous = key
                 key = value
                 if !SystemShortcutInterceptor.shared.isRunning && !shortcut.register(next) {
@@ -213,28 +220,30 @@ struct SettingsView: View {
                 ForEach(GlobalShortcut.Key.allCases, id: \.rawValue) { option in
                     Text(option.title).tag(option.rawValue)
                 }
-            } label: { Label("呼出面板", systemImage: "keyboard") }
+            } label: { Label(model.interceptEnabled ? "备用快捷键" : "呼出面板", systemImage: "keyboard") }
             if shortcut.key == nil && !model.interceptEnabled {
                 Text("快捷键未注册，请更换组合。").foregroundStyle(.orange)
             }
             Toggle(isOn: Binding(get: { model.interceptEnabled }, set: { model.setIntercept($0) })) {
                 Label("接管系统 Control + Command + Space", systemImage: "command")
             }
-            if !model.interceptPermission.isAuthorized {
-                HStack(alignment: .top, spacing: 8) {
-                    Label("需要辅助功能与输入监控权限；未授权时自动回退到普通快捷键。", systemImage: "lock.shield")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Button("打开系统设置…") {
-                        SystemShortcutInterceptor.requestPermissions()
-                        SystemShortcutInterceptor.openSystemSettings()
-                    }
-                    .font(.caption)
-                }
-            }
-            Text("提示：如果也想用 🌐 (fn) 键呼出，可以在「系统设置 → 键盘 → 按下 🌐 键时」设为“不执行任何操作”，然后把 MojiDeck 的普通快捷键设为 Globe。")
+            Text(model.interceptEnabled ? "已接管 ⌃⌘空格。关闭后恢复普通快捷键。" : "当前使用普通快捷键。开启后，⌃⌘空格将切换 MojiDeck 面板。")
+                .font(.caption).foregroundStyle(.secondary)
+            permissionRow("辅助功能 / 设备控制与数据访问", granted: model.interceptPermission.accessibility,
+                          permission: .accessibility)
+            permissionRow("输入监控", granted: model.interceptPermission.inputMonitoring, permission: .inputMonitoring)
+            Text("想用 🌐 (fn) 呼出？在「系统设置 → 键盘 → 按下 🌐 键时」选择“不执行任何操作”，再将普通快捷键设为 Globe。")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func permissionRow(_ name: String, granted: Bool,
+                               permission: SystemShortcutInterceptor.Permission) -> some View {
+        LabeledContent(name) {
+            Label(granted ? "已授权" : "未授权", systemImage: granted ? "checkmark.circle" : "lock")
+                .foregroundStyle(.secondary)
+            Button("打开系统设置…") { SystemShortcutInterceptor.openSystemSettings(for: permission) }
         }
     }
 
