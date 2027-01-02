@@ -3,13 +3,19 @@ import SwiftUI
 struct MediaTile: View {
     let file: MediaFile
     let playback: GIFPlayback
+    var showsBackdrop = true
+    var verticalPadding: CGFloat = 3
     @State private var still: CGImage?
     @State private var failed = false
 
     var body: some View {
         let playing = playback.activeID == file.id
         ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: 9).fill(.primary.opacity(0.04))
+            if showsBackdrop {
+                RoundedRectangle(cornerRadius: 9).fill(.primary.opacity(0.04))
+            } else {
+                Color.clear
+            }
             if let image = playing ? playback.frame ?? still : still {
                 Image(decorative: image, scale: 1)
                     .resizable()
@@ -28,7 +34,7 @@ struct MediaTile: View {
                     .padding(3)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, verticalPadding)
         .task(id: file) {
             failed = false
             do {

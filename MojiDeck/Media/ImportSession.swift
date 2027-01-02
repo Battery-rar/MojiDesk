@@ -10,7 +10,7 @@ struct ImportReport {
 
     var summary: String {
         var parts = ["新增 \(added)"]
-        if duplicates > 0 { parts.append("重复 \(duplicates)") }
+        if duplicates > 0 { parts.append("重复副本 \(duplicates)") }
         if repaired > 0 { parts.append("修复 \(repaired)") }
         if !failures.isEmpty { parts.append("跳过 \(failures.count)") }
         if cancelled { parts.append("已取消") }
@@ -31,18 +31,28 @@ final class ImportSession {
     func cancel() { job?.cancel() }
     func clearReport() { report = nil }
 
+    func reportPasteError(_ error: Error) {
+        report = ImportReport(failures: [error.localizedDescription])
+    }
+
     @discardableResult
     func start(_ urls: [URL], store: LibraryStore, groupID: String? = nil, completion: @escaping () -> Void) -> Bool {
-        guard !running, !urls.isEmpty else { return false }
+        start(sources: urls.map(ImportSource.file), store: store, groupID: groupID, completion: completion)
+    }
+
+    @discardableResult
+    func start(sources: [ImportSource], store: LibraryStore, groupID: String? = nil,
+               completion: @escaping () -> Void) -> Bool {
+        guard !running, !sources.isEmpty else { return false }
         report = nil
-        total = urls.count
+        total = sources.count
         processed = 0
         job = Task(priority: .utility) {
             var result = ImportReport()
-            for url in urls {
+            for source in sources {
                 if Task.isCancelled { break }
                 do {
-                    switch try await store.importFile(url, groupID: groupID) {
+                    switch try await source.save(in: store, groupID: groupID) {
                     case .added: result.added += 1
                     case .duplicate: result.duplicates += 1
                     case .repaired: result.repaired += 1
@@ -53,7 +63,7 @@ final class ImportSession {
                 } catch {
                     let reason = (error as? MediaError)?.errorDescription
                         ?? "无法读写文件，请检查权限、文件和磁盘空间"
-                    result.failures.append("\(url.lastPathComponent) — \(reason)")
+                    result.failures.append("\(source.name) — \(reason)")
                 }
                 processed += 1
             }

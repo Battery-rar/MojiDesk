@@ -2,12 +2,12 @@ import Foundation
 import Observation
 
 enum PickerTab: Hashable, Identifiable {
-    case recent, emoji, kaomoji, images(MediaScope), emojiDeck(Deck), mood(KaomojiMood)
+    case recent, emoji, kaomoji, customKaomoji, images(MediaScope), emojiDeck(Deck), mood(KaomojiMood)
 
     var parent: PickerTab {
         switch self {
         case .emojiDeck: .emoji
-        case .mood: .kaomoji
+        case .mood, .customKaomoji: .kaomoji
         default: self
         }
     }
@@ -27,6 +27,7 @@ enum PickerTab: Hashable, Identifiable {
         case .recent: "最近"
         case .emoji: "Emoji"
         case .kaomoji: "颜文字"
+        case .customKaomoji: "我的"
         case .images(let scope): scope.label
         case .emojiDeck(.faces): "表情"
         case .emojiDeck(.symbols): "符号"
@@ -40,6 +41,7 @@ enum PickerTab: Hashable, Identifiable {
         case .recent: "clock"
         case .emoji: "face.smiling"
         case .kaomoji: "character.bubble"
+        case .customKaomoji: "person"
         case .images(let scope): scope.symbol
         case .emojiDeck(.symbols): "heart"
         case .emojiDeck(let deck): deck.symbol
@@ -64,6 +66,19 @@ final class PickerModel {
     private(set) var showsMedia = false
     private var library: LibrarySnapshot
     private(set) var expanded: PickerTab?
+    func children(of root: PickerTab) -> [PickerTab] {
+        if root == .kaomoji, library.entries.contains(where: \.isCustomKaomoji) {
+            return [.customKaomoji] + root.children
+        }
+        return root.children
+    }
+
+    func addKaomoji(_ entries: [DeckItem]) {
+        let known = Set(library.entries.map(\.id))
+        library.entries.insert(contentsOf: entries.filter { !known.contains($0.id) }, at: 0)
+        refresh()
+    }
+
     var query = "" { didSet { if query != oldValue { refresh() } } }
 
     init(library: LibrarySnapshot, store: LibraryStore? = nil, imports: ImportSession = ImportSession()) {
@@ -114,7 +129,7 @@ final class PickerModel {
 
     func cycle(backward: Bool) {
         let visible = query.isEmpty ? expanded : nil
-        let options = tabs.flatMap { [$0] + ($0 == visible ? $0.children : []) }
+        let options = tabs.flatMap { [$0] + ($0 == visible ? children(of: $0) : []) }
         guard let current = options.firstIndex(of: query.isEmpty ? tab : tab.parent) else { return }
         let next = options[(current + (backward ? -1 : 1) + options.count) % options.count]
         select(next, expanded: next.parent == visible ? visible : nil)
@@ -177,6 +192,7 @@ final class PickerModel {
                 mediaScope = .all
             case .emoji: text = library.entries.filter { $0.deck != .kaomoji }
             case .kaomoji: text = library.entries.filter { $0.deck == .kaomoji }
+            case .customKaomoji: text = library.entries.filter(\.isCustomKaomoji)
             case .emojiDeck(let deck): text = library.entries.filter { $0.deck == deck }
             case .mood(let mood):
                 text = library.entries.filter { $0.deck == .kaomoji && Catalog.moodByText[$0.text] == mood }

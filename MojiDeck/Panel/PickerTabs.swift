@@ -4,7 +4,6 @@ struct PickerTabs: View {
     let model: PickerModel
     let focusSearch: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var selection
     private var openTab: PickerTab? { model.query.isEmpty ? model.expanded : nil }
     private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.28) }
 
@@ -12,7 +11,7 @@ struct PickerTabs: View {
         HStack(spacing: 3) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                    LazyHStack(spacing: 2) {
+                    HStack(spacing: 2) {
                         ForEach(model.tabs) { tab in
                             group(tab).id(tab)
                         }
@@ -40,7 +39,7 @@ struct PickerTabs: View {
                     } else {
                         Menu(tab.label, systemImage: tab.icon) {
                             menuItem(tab, title: "全部" + tab.label)
-                            ForEach(tab.children) { menuItem($0) }
+                            ForEach(model.children(of: tab)) { menuItem($0) }
                         }
                     }
                 }
@@ -53,6 +52,7 @@ struct PickerTabs: View {
         }
         .frame(height: 38)
         .clipShape(.capsule)
+        .clipped()
         .background(.primary.opacity(0.05), in: .capsule)
     }
 
@@ -65,29 +65,37 @@ struct PickerTabs: View {
 
     @ViewBuilder private func group(_ tab: PickerTab) -> some View {
         if tab.children.isEmpty {
-            button(tab)
+            button(tab).layoutPriority(1)
         } else {
             let open = openTab == tab
+            let children = model.children(of: tab)
+            let width: CGFloat = children.count > 4 ? 51 : 63
             HStack(spacing: 0) {
-                button(tab)
-                HStack(spacing: 0) {
-                    Divider().frame(height: 14).padding(.horizontal, 3)
-                    ForEach(tab.children) { child in
-                        button(child).frame(width: 63)
+                button(tab).layoutPriority(1)
+                if open {
+                    HStack(spacing: 0) {
+                        Divider().frame(height: 14).padding(.horizontal, 3)
+                        ForEach(children) { child in
+                            // Keep each child's icon + label in one indivisible button
+                            // container so every part moves and fades as a single unit.
+                            button(child, compact: children.count > 4)
+                                .frame(width: width)
+                                .id(child)
+                                .layoutPriority(1)
+                        }
                     }
+                    .fixedSize()
+                    .clipped()
+                    .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .leading)))
+                    .allowsHitTesting(true)
                 }
-                .fixedSize()
-                .frame(width: open ? CGFloat(tab.children.count * 63 + 9) : 0, alignment: .leading)
-                .opacity(open ? 1 : 0)
-                .clipped()
-                .allowsHitTesting(open)
-                .accessibilityHidden(!open)
             }
+            .clipped()
             .background(.tint.opacity(open ? 0.11 : 0), in: .capsule)
         }
     }
 
-    private func button(_ tab: PickerTab) -> some View {
+    private func button(_ tab: PickerTab, compact: Bool = false) -> some View {
         let active = model.tab == tab && model.query.isEmpty
         let group = model.group(for: tab)
         let title = group?.title ?? tab.label
@@ -98,8 +106,8 @@ struct PickerTabs: View {
         } label: {
             HStack(spacing: 4) {
                 if let group {
-                    GroupIcon(group: group).tint(active ? .white : .accentColor).frame(width: 21, height: 21)
-                } else {
+                    GroupIcon(group: group).frame(width: 21, height: 21)
+                } else if !compact {
                     Image(systemName: tab.icon)
                         .symbolVariant(tab == .images(.pinned) ? .fill : .none)
                 }
@@ -111,14 +119,13 @@ struct PickerTabs: View {
                 }
             }
             .font(.system(size: child ? 12 : 13, weight: .medium))
-            .frame(maxWidth: child ? 50 : 132)
-            .padding(.horizontal, child ? 6 : 9)
+            .frame(maxWidth: compact ? 43 : (child ? 50 : 132))
+            .padding(.horizontal, child ? 3 : 9)
             .frame(height: 31)
             .foregroundStyle(active ? Color.white : Color.primary.opacity(0.82))
             .background {
                 if active {
                     Capsule().fill(Color.accentColor)
-                        .matchedGeometryEffect(id: "active", in: selection)
                 }
             }
             .contentShape(.capsule)

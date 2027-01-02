@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import UniformTypeIdentifiers
 
 @MainActor
 final class PasteService {
@@ -37,9 +38,12 @@ final class PasteService {
     }
 
     func send(_ payload: MediaPayload, target: NSRunningApplication?, restore: Bool) -> Outcome {
+        if payload.forcedGIF, let gif = payload.original, let url = payload.gifFileURL {
+            return sendGIF(gif, fileURL: url, delivery: payload.delivery, target: target, restore: restore)
+        }
         let item = NSPasteboardItem()
         if let original = payload.original {
-            item.setData(original, forType: .init(payload.file.kind.type.identifier))
+            item.setData(original, forType: .init(payload.outputKind.type.identifier))
         }
         if payload.includeFile { item.setString(payload.file.url.absoluteString, forType: .fileURL) }
         if let png = payload.png { item.setData(png, forType: .png) }
@@ -47,23 +51,45 @@ final class PasteService {
         return send(item, target: target, restore: restore)
     }
 
+    private func sendGIF(_ data: Data, fileURL: URL, delivery: GIFDelivery,
+                         target: NSRunningApplication?, restore: Bool) -> Outcome {
+        let pid = target?.processIdentifier
+        let canPost = target?.isTerminated == false && Self.authorized &&
+            Self.targetIsCurrent(pid, frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        let type = NSPasteboard.PasteboardType(UTType.gif.identifier)
+        let wrote = replace(restore: restore && canPost) { board in
+            // NSURL first: AppKit attaches the sandbox extension for the receiving app.
+            guard board.writeObjects([fileURL as NSURL]) else { return false }
+            guard delivery == .fileAndData else { return true }
+            board.addTypes([type], owner: nil)
+            return board.setData(data, forType: type)
+        }
+        guard wrote else { return .failed }
+        return post(target: target, pid: pid, canPost: canPost, restoreDelay: .seconds(2))
+    }
+
     private func send(_ item: NSPasteboardItem, target: NSRunningApplication?, restore: Bool) -> Outcome {
         let pid = target?.processIdentifier
         let canPost = target?.isTerminated == false && Self.authorized &&
             Self.targetIsCurrent(pid, frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         guard replace(with: item, restore: restore && canPost) else { return .failed }
+        return post(target: target, pid: pid, canPost: canPost, restoreDelay: .milliseconds(800))
+    }
+
+    private func post(target: NSRunningApplication?, pid: pid_t?, canPost: Bool,
+                      restoreDelay: Duration) -> Outcome {
         guard canPost, let pid, target?.isTerminated == false,
               Self.targetIsCurrent(pid, frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier),
               let (down, up) = Self.pasteEvents()
         else {
-            pending = nil // Keep the text available for manual paste.
+            pending = nil // Keep the content available for manual paste.
             return .copied
         }
         down.postToPid(pid)
         up.postToPid(pid)
         if pending != nil {
             restoreTask = Task { [weak self] in
-                do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+                do { try await Task.sleep(for: restoreDelay) } catch { return }
                 self?.restoreIfUnchanged()
             }
         }
@@ -88,6 +114,12 @@ final class PasteService {
     }
 
     private func replace(with item: NSPasteboardItem, restore: Bool) -> Bool {
+        replace(restore: restore) { board in board.writeObjects([item]) }
+    }
+
+    // Snapshot once, replace the pasteboard atomically from this app's point of view, and keep
+    // the previous items until the target has had time to read the new payload.
+    private func replace(restore: Bool, _ write: (NSPasteboard) -> Bool) -> Bool {
         restoreTask?.cancel()
         let generation = board.changeCount
         let saved: [NSPasteboardItem]?
@@ -99,7 +131,7 @@ final class PasteService {
         pending = nil
         guard board.changeCount == generation else { return false }
         board.clearContents()
-        guard board.writeObjects([item]) else {
+        guard write(board) else {
             if let saved, !saved.isEmpty { board.writeObjects(saved) }
             return false
         }
