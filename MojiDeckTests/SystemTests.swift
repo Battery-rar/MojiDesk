@@ -171,6 +171,47 @@ final class SystemTests: XCTestCase {
         try attachPanel(panel, name: "ExpandedKaomoji")
     }
 
+    func testReversingInlineCategoriesWithCoverAndCustomKaomoji() async throws {
+        let fixture = try MediaFixture(self)
+        let file = try await fixture.imported(.png)
+        let picker = PickerModel(library: try await fixture.store.load())
+        picker.updateKaomoji(Catalog.entries.filter { $0.deck == .kaomoji } + [DeckItem(deck: .kaomoji, text: "(•‿•)ノ", aliases: "我的")])
+        let role = PickerTab.images(.group("sun"))
+        picker.updateGroups([RoleGroup(id: "sun", title: "晴天", icon: "sun.max", cover: file),
+                             RoleGroup(id: "cat", title: "小猫咪和朋友们的漫长夏天", icon: "cat.fill")])
+        let panel = PickerPanel(model: picker, persistent: true, submit: { _, _ in }, openSettings: {})
+        defer { panel.dismiss() }
+        panel.orderFrontRegardless()
+        let initialSize = panel.surfaceFrame.size
+        picker.activate(.kaomoji)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(picker.children(of: .kaomoji).count, 5)
+        picker.choose(.mood(.sad))
+        try await Task.sleep(for: .milliseconds(220))
+        try attachPanel(panel, name: "FiveKaomoji")
+        picker.activate(.kaomoji)
+        try await Task.sleep(for: .milliseconds(65))
+        try attachPanel(panel, name: "KaomojiClosing")
+        for tab in [PickerTab.emoji, .kaomoji, .emoji, .kaomoji] {
+            picker.activate(tab)
+            try await Task.sleep(for: .milliseconds(44))
+        }
+        try attachPanel(panel, name: "ReversingTabs")
+        picker.choose(role)
+        try await Task.sleep(for: .milliseconds(260))
+        XCTAssertNil(picker.expanded)
+        XCTAssertEqual(picker.tab, role)
+        XCTAssertEqual(panel.surfaceFrame.size, initialSize)
+        try attachPanel(panel, name: "AfterReversal")
+        picker.activate(.emoji)
+        try await Task.sleep(for: .milliseconds(225))
+        picker.activate(.kaomoji)
+        try await Task.sleep(for: .milliseconds(260))
+        try attachPanel(panel, name: "FiveAfterEmoji")
+        try await Task.sleep(for: .milliseconds(300))
+        try attachPanel(panel, name: "FiveSettled")
+    }
+
     func testContinuousScrollAndRoleTabs() async throws {
         let fixture = try MediaFixture(self)
         let store = fixture.store
@@ -395,6 +436,111 @@ final class SystemTests: XCTestCase {
         XCTAssertEqual(windows.model?.page, .about)
     }
 
+    func testKaomojiCardSingleAndDoubleClick() async throws {
+        let f = try MediaFixture(self)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let model = GalleryModel(store: f.store, imports: ImportSession(), kaomojiPasteboard: board)
+        let windows = AppWindows(autosaveName: nil)
+        windows.show(.kaomoji) {
+            GalleryView(model: model, shortcut: GlobalShortcut {}, indexing: IndexController(store: f.store),
+                        pickFiles: { nil }, showReport: {})
+        }
+        let window = try XCTUnwrap(windows.window)
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(350))
+        let first = try XCTUnwrap(model.kaomoji.first)
+        let content = try XCTUnwrap(window.contentView)
+        let grid = try XCTUnwrap(allScrollViews(content).first {
+            $0.contentView.bounds.width > 600 && $0.contentView.bounds.height > 200 &&
+                $0.convert($0.bounds, to: nil).maxY < window.frame.height - 140
+        })
+        let bounds = grid.convert(grid.bounds, to: nil)
+        // Deliver only to this test window, never post mouse events to the system.
+        func click(column: Int, count: Int = 1, flags: NSEvent.ModifierFlags = []) async throws {
+            let x = LiquidLayout.contentLeading + 70 + CGFloat(column) * 165
+            let point = NSPoint(x: x, y: bounds.maxY - 60)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point,
+                    modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: count, pressure: type == .leftMouseDown ? 1 : 0))
+                NSApp.sendEvent(event)
+            }
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        try await click(column: 0)
+        XCTAssertEqual(model.kaomojiSelection, [first.id])
+        XCTAssertNil(board.string(forType: .string))
+        try await click(column: 0, count: 2)
+        XCTAssertEqual(board.string(forType: .string), first.text)
+        XCTAssertEqual(model.kaomojiFeedback, "已复制")
+        try await click(column: 2, flags: .command)
+        XCTAssertEqual(model.kaomojiSelection, [first.id, model.kaomoji[2].id])
+        try await click(column: 0, flags: .shift)
+        XCTAssertEqual(model.kaomojiSelection, Set(model.kaomoji.prefix(3).map(\.id)))
+    }
+
+    func testKaomojiWindowSelectionAndKeyboardRouting() async throws {
+        let f = try MediaFixture(self)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let model = GalleryModel(store: f.store, imports: ImportSession(), kaomojiPasteboard: board)
+        let windows = AppWindows(autosaveName: nil)
+        windows.show(.kaomoji) {
+            GalleryView(model: model, shortcut: GlobalShortcut {}, indexing: IndexController(store: f.store),
+                        pickFiles: { nil }, showReport: {})
+        }
+        let window = try XCTUnwrap(windows.window)
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(400))
+        let first = try XCTUnwrap(model.kaomoji.first)
+        func key(_ code: Int, _ text: String, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: UInt16(code)))
+        }
+        let selectAll = try key(kVK_ANSI_A, "a", .command)
+        let copy = try key(kVK_ANSI_C, "c", .command)
+        let delete = try key(kVK_Delete, "\u{7f}")
+        window.makeFirstResponder(nil)
+        XCTAssertTrue(window.performKeyEquivalent(with: selectAll))
+        XCTAssertEqual(model.kaomojiSelection.count, 24)
+        XCTAssertTrue(window.performKeyEquivalent(with: copy))
+        XCTAssertEqual(board.string(forType: .string), model.kaomoji.map(\.text).joined(separator: "\n"))
+        window.sendEvent(try key(kVK_Escape, "\u{1b}"))
+        XCTAssertTrue(model.kaomojiSelection.isEmpty)
+        model.selectKaomoji(first.id, flags: [])
+        model.selectKaomoji(model.kaomoji[3].id, flags: [.shift])
+        XCTAssertTrue(window.performKeyEquivalent(with: copy))
+        try await Task.sleep(for: .milliseconds(300))
+        try attachPanel(window, name: "KaomojiSelected")
+        window.sendEvent(delete)
+        for _ in 0..<100 where model.kaomojiBusy { try await Task.sleep(for: .milliseconds(15)) }
+        XCTAssertEqual(model.kaomoji.count, 20)
+        XCTAssertEqual(model.index.kaomojiCount, 20)
+        XCTAssertTrue(model.kaomojiSelection.isEmpty)
+        try await Task.sleep(for: .milliseconds(250))
+        try attachPanel(window, name: "KaomojiRestore")
+        let editor = try XCTUnwrap(allScrollViews(try XCTUnwrap(window.contentView))
+            .compactMap { $0.documentView as? NSTextView }.first { !$0.isFieldEditor })
+        XCTAssertTrue(window.makeFirstResponder(editor))
+        try await Task.sleep(for: .milliseconds(80))
+        model.selectKaomoji(model.kaomoji[0].id, flags: [])
+        _ = window.performKeyEquivalent(with: selectAll)
+        _ = window.performKeyEquivalent(with: delete)
+        XCTAssertEqual(model.kaomojiSelection.count, 1)
+        XCTAssertFalse(model.kaomojiBusy)
+        window.makeFirstResponder(nil)
+        window.sendEvent(try key(kVK_ForwardDelete, "\u{f728}", .function))
+        for _ in 0..<100 where model.kaomojiBusy { try await Task.sleep(for: .milliseconds(15)) }
+        XCTAssertEqual(model.kaomoji.count, 19)
+        model.page = .gallery
+        XCTAssertFalse(window.performKeyEquivalent(with: delete))
+    }
+
     func testGalleryToolbarTagsSidebarAndTagEditor() async throws {
         let f = try MediaFixture(self)
         let role = try await f.store.saveGroup(title: "呆猫", icon: "cat.fill")
@@ -613,7 +759,7 @@ final class SystemTests: XCTestCase {
         defer { panel.dismiss() }
         board.setString("(*ˊᵕˋ*)ﾉ\n(๑•᎑•๑)", forType: .string)
         let gallery = GalleryModel(store: f.store, imports: ImportSession())
-        gallery.onKaomojiImport = { model.addKaomoji($0) }
+        gallery.onKaomojiChange = { model.updateKaomoji($0) }
         model.activate(.kaomoji)
         XCTAssertFalse(panel.pasteImages(from: board))
         gallery.page = .kaomoji

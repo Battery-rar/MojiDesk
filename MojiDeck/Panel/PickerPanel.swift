@@ -23,7 +23,6 @@ final class PickerPanel: NSPanel {
 
     init(model: PickerModel, persistent: Bool, anchor: NSPoint = NSEvent.mouseLocation,
          pickFiles: @escaping () -> Void = {}, importImages: @escaping ([ImportSource], String?) -> Bool = { _, _ in false },
-         showReport: @escaping () -> Void = {},
          submit: @escaping (DeckItem, Bool) -> Void, openSettings: @escaping () -> Void) {
         self.model = model
         self.submit = submit
@@ -47,7 +46,7 @@ final class PickerPanel: NSPanel {
         let host = NSHostingView(rootView: PickerView(model: model, persistent: persistent, height: height, send: submit, openSettings: openSettings,
             pickFiles: pickFiles, importFiles: { urls in
                 importImages(urls.map(ImportSource.file), model.group(for: model.tab)?.id)
-            }, showReport: showReport))
+            }, dismissPanel: { [weak self] in self?.dismiss() }))
         host.wantsLayer = true
         host.layer?.isOpaque = false
         host.layer?.backgroundColor = NSColor.clear.cgColor

@@ -145,6 +145,11 @@ struct GalleryView: View {
                     .accessibilityHidden(true)
             }
         }
+        if model.page == .kaomoji {
+            ToolbarItemGroup(placement: .primaryAction) {
+                kaomojiToolbarActions
+            }
+        }
         if model.page == .gallery {
             if !model.selected.isEmpty {
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -162,6 +167,30 @@ struct GalleryView: View {
             ToolbarItem(placement: .primaryAction) {
                 searchToolbarField
             }
+        }
+    }
+
+    @ViewBuilder private var kaomojiToolbarActions: some View {
+        if model.kaomojiSelection.isEmpty {
+            if model.hasMissingDefaultKaomoji {
+                Button("恢复内置颜文字", systemImage: "arrow.counterclockwise", action: model.restoreDefaultKaomoji)
+                    .labelStyle(.titleAndIcon)
+                    .help("恢复缺少的默认内置颜文字，保留自定义条目")
+                    .disabled(model.kaomojiBusy)
+            }
+            Button("粘贴", systemImage: "clipboard") { model.paste(from: .general) }
+                .labelStyle(.titleAndIcon)
+                .help("粘贴到颜文字输入框（⌘V）")
+                .disabled(model.kaomojiBusy)
+            Button("导入", systemImage: "plus") { Task { await model.saveDraft() } }
+                .labelStyle(.titleAndIcon)
+                .help("导入颜文字（⌘↩）")
+                .disabled(model.kaomojiBusy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } else {
+            toolbarAction("复制颜文字", icon: "doc.on.doc") { model.copyKaomoji(model.kaomojiSelection) }
+            toolbarAction("删除", icon: "trash", destructive: true) { model.deleteKaomoji(model.kaomojiSelection) }
+                .disabled(model.kaomojiBusy)
+            toolbarAction("取消选择", icon: "xmark", action: model.clearKaomojiSelection)
         }
     }
 

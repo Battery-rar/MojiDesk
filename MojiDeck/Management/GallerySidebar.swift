@@ -38,7 +38,8 @@ struct GallerySidebar: View {
                             Image(systemName: scope.symbol).foregroundStyle(.tint)
                         }
                     }
-                    SidebarChoice(name: "颜文字", active: model.page == .kaomoji, action: { model.page = .kaomoji }) {
+                    SidebarChoice(name: "颜文字", active: model.page == .kaomoji, count: model.index.kaomojiCount,
+                                  action: { model.page = .kaomoji }) {
                         Image(systemName: "character.bubble").foregroundStyle(.tint)
                     }
                     HStack {

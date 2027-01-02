@@ -16,14 +16,25 @@ final class GalleryModel {
     var page: MainPage = .gallery {
         didSet { if page != .gallery { playback.stop() } }
     }
-    var onKaomojiImport: (([DeckItem]) -> Void)?
-    var kaomoji: [DeckItem] = []
+    let kaomojiPasteboard: NSPasteboard
+    var onKaomojiChange: (([DeckItem]) -> Void)?
+    private(set) var kaomoji: [DeckItem] = []
+    private(set) var hasMissingDefaultKaomoji = false
+    var kaomojiSelection = Set<String>() {
+        didSet { if kaomojiSelection != oldValue { kaomojiFeedback = nil } }
+    }
+    @ObservationIgnored var kaomojiClick: (count: Int, flags: NSEvent.ModifierFlags)?
+    var kaomojiAnchor: String?
+    var kaomojiFeedback: String?
+    @ObservationIgnored var feedbackTask: Task<Void, Never>?
+    var changingKaomoji = false
+    var kaomojiBusy: Bool { savingDraft || changingKaomoji }
     // Bumped whenever library data reloads so the dashboard refreshes while it is visible.
     var revision = 0
     var draft = "" { didSet { if draft != oldValue { draftMessage = nil } } }
     var draftMessage: String?
     private(set) var savingDraft = false
-    var canPaste: Bool { page == .kaomoji ? !savingDraft : canImport }
+    var canPaste: Bool { page == .kaomoji ? !kaomojiBusy : canImport }
 
     @discardableResult
     func paste(from board: NSPasteboard) -> Bool {
@@ -42,18 +53,27 @@ final class GalleryModel {
         return true
     }
 
-    func loadKaomoji() async {
+    func loadKaomoji(notify: Bool = false) async {
         do {
             let snapshot = try await store.load()
             if !Task.isCancelled {
-                kaomoji = snapshot.entries.filter { $0.deck == .kaomoji }
+                let entries = snapshot.entries.filter { $0.deck == .kaomoji }
+                let builtins = entries.filter { !$0.isCustomKaomoji }
+                kaomoji = entries.filter(\.isCustomKaomoji) + builtins
+                hasMissingDefaultKaomoji = builtins.count < Catalog.moodByText.count
+                index.kaomojiCount = kaomoji.count
+                kaomojiSelection.formIntersection(kaomoji.map(\.id))
+                if let kaomojiAnchor, !kaomoji.contains(where: { $0.id == kaomojiAnchor }) {
+                    self.kaomojiAnchor = nil
+                }
                 revision &+= 1
+                if notify { onKaomojiChange?(kaomoji) }
             }
         } catch { self.error = error.localizedDescription }
     }
 
     func saveDraft() async {
-        guard page == .kaomoji, !savingDraft else { return }
+        guard page == .kaomoji, !kaomojiBusy else { return }
         let input = draft
         savingDraft = true
         defer { savingDraft = false }
@@ -62,8 +82,7 @@ final class GalleryModel {
             if draft == input { draft = "" }
             draftMessage = "新增 \(result.added.count) 条，跳过重复 \(result.duplicates) 条"
             if !result.added.isEmpty {
-                onKaomojiImport?(result.added)
-                await loadKaomoji()
+                await loadKaomoji(notify: true)
             }
         } catch {
             draftMessage = (error as? KaomojiImport.Failure)?.errorDescription ?? "无法保存颜文字，请检查图库后重试。"
@@ -105,7 +124,8 @@ final class GalleryModel {
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     var onChange: (() -> Void)?
 
-    init(store: LibraryStore, imports: ImportSession) {
+    init(store: LibraryStore, imports: ImportSession, kaomojiPasteboard: NSPasteboard = .general) {
+        self.kaomojiPasteboard = kaomojiPasteboard
         self.store = store
         self.imports = imports
     }
@@ -194,6 +214,7 @@ final class GalleryModel {
     }
 
     func close() {
+        feedbackTask?.cancel()
         playback.stop()
         read?.cancel()
         scanTask?.cancel()

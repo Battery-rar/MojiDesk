@@ -9,7 +9,8 @@ struct PickerView: View {
 
     let pickFiles: () -> Void
     let importFiles: ([URL]) -> Bool
-    let showReport: () -> Void
+    let dismissPanel: () -> Void
+    @State private var closeHovered = false
     @State private var targeted = false
 
     @FocusState private var searching: Bool
@@ -17,7 +18,22 @@ struct PickerView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            searchBar
+            HStack(spacing: 8) {
+                Button(action: dismissPanel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(.primary.opacity(closeHovered ? 0.08 : 0), in: .circle)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .onHover { closeHovered = $0 }
+                .accessibilityLabel("关闭面板")
+                .help("关闭面板（Esc）")
+                searchBar
+            }
             PickerTabs(model: model) { searching = true }
             grid
             Divider()
@@ -139,11 +155,6 @@ struct PickerView: View {
                     Text("\(model.imports.processed)/\(model.imports.total)").font(.caption.monospacedDigit())
                     Button("取消导入", systemImage: "stop.circle") { model.imports.cancel() }
                         .labelStyle(.iconOnly)
-                } else if let report = model.imports.report {
-                    Button(report.summary, action: showReport)
-                        .lineLimit(1).font(.caption).help("查看导入报告")
-                    Button("关闭报告", systemImage: "xmark") { model.imports.clearReport() }
-                        .labelStyle(.iconOnly).foregroundStyle(Color.primary.opacity(0.7))
                 } else {
                     Text("⇥ 分类")
                     Text("↩ 发送")

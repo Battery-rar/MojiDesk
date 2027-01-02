@@ -59,25 +59,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: .shortcutSettingsDidChange, object: nil)
+        SystemShortcutInterceptor.shared.stop()
+        shortcut.stop()
         indexing.stop()
         pressure?.cancel()
         imports.cancel()
         loading?.cancel()
         panel?.dismiss()
-        SystemShortcutInterceptor.shared.stop()
-        shortcut.stop()
         paste.restoreIfUnchanged()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        let wantsIntercept = defaults.bool(forKey: SettingsModel.interceptKey)
-        let authorized = SystemShortcutInterceptor.permissionStatus.isAuthorized
-        let running = SystemShortcutInterceptor.shared.isRunning
-        if wantsIntercept && authorized && !running {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        if shortcut.key == .globe && !SystemShortcutInterceptor.permissionStatus.isAuthorized {
+            shortcut.stop()
             applyShortcutConfiguration()
-        } else if wantsIntercept && !authorized && running {
-            // Permission was revoked in System Settings: fall back to the normal shortcut.
-            defaults.set(false, forKey: SettingsModel.interceptKey)
+            return
+        }
+        guard defaults.bool(forKey: SettingsModel.interceptKey) else { return }
+        if !SystemShortcutInterceptor.permissionStatus.isAuthorized {
+            handleInterceptorFailure()
+        } else if !SystemShortcutInterceptor.shared.isRunning {
             applyShortcutConfiguration()
         }
     }
@@ -104,13 +107,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         SystemShortcutInterceptor.shared.stop()
         let key = GlobalShortcut.Key(rawValue: defaults.string(forKey: "shortcut") ?? "") ?? .m
-        if !shortcut.register(key) { flash("快捷键不可用，请右键选择其他组合", error: true) }
+        if !shortcut.register(key) {
+            if shortcut.key == nil, let available = GlobalShortcut.Key.allCases.first(where: {
+                $0 != key && $0 != .globe && shortcut.register($0)
+            }) {
+                defaults.set(available.rawValue, forKey: "shortcut")
+                flash("原快捷键不可用，已改用 " + available.title, error: true)
+            } else {
+                flash("快捷键不可用，请右键选择其他组合", error: true)
+            }
+        }
     }
 
     @MainActor private func handleInterceptorFailure() {
         defaults.set(false, forKey: SettingsModel.interceptKey)
         NotificationCenter.default.post(name: .shortcutSettingsDidChange, object: nil)
-        flash("系统快捷键接管已停止，已回退到普通快捷键", error: true)
+        if let key = shortcut.key { flash("系统快捷键接管已停止，已改用 " + key.title, error: true) }
     }
 
     @objc private func statusPressed() {
@@ -157,8 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.choose(openingGallery ? .images(.all) : model.tab)
             let picker = PickerPanel(model: model, persistent: persistent, anchor: point,
                 pickFiles: { [weak self] in self?.chooseFiles() },
-                importImages: { [weak self] in self?.beginImport($0, groupID: $1) ?? false },
-                showReport: { [weak self] in self?.showImportReport() }) {
+                importImages: { [weak self] in self?.beginImport($0, groupID: $1) ?? false }) {
                 [weak self] item, copyOnly in
                 self?.send(item, to: target, copyOnly: copyOnly)
             } openSettings: { [weak self] in self?.openSettings() }
@@ -272,7 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         closePanel()
         windows.show(page) {
             let gallery = GalleryModel(store: store, imports: imports)
-            gallery.onKaomojiImport = { [weak self] in self?.model?.addKaomoji($0) }
+            gallery.onKaomojiChange = { [weak self] in self?.model?.updateKaomoji($0) }
             gallery.onChange = { [weak self] in
                 self?.indexing.wake()
                 self?.refreshPicker()
@@ -349,9 +360,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let item = keys.addItem(withTitle: key.title, action: #selector(changeKey(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = key.rawValue
-            item.state = shortcut.key == key ? .on : .off
+            item.state = defaults.string(forKey: "shortcut") == key.rawValue ? .on : .off
         }
-        add("全局快捷键    " + (shortcut.key?.title ?? "未注册"), nil).submenu = keys
+        let current = SystemShortcutInterceptor.shared.isRunning ? "⌃⌘空格" : (shortcut.key?.title ?? "未注册")
+        add("全局快捷键    " + current, nil).submenu = keys
         menu.addItem(.separator())
         add("粘贴后恢复剪贴板", #selector(toggleRestore)).state =
             defaults.bool(forKey: "restoreClipboard") ? .on : .off

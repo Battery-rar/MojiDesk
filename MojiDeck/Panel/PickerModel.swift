@@ -73,10 +73,17 @@ final class PickerModel {
         return root.children
     }
 
-    func addKaomoji(_ entries: [DeckItem]) {
-        let known = Set(library.entries.map(\.id))
-        library.entries.insert(contentsOf: entries.filter { !known.contains($0.id) }, at: 0)
-        refresh()
+    func updateKaomoji(_ entries: [DeckItem]) {
+        let live = Set(entries.map(\.id))
+        for item in library.entries where item.deck == .kaomoji && !live.contains(item.id) {
+            library.usage.removeValue(forKey: item.id)
+        }
+        library.entries.removeAll { $0.deck == .kaomoji }
+        library.entries.append(contentsOf: entries)
+        if tab == .customKaomoji && !entries.contains(where: \.isCustomKaomoji) {
+            tab = .kaomoji
+        }
+        if tab.parent == .kaomoji || tab == .recent || !query.isEmpty { refresh() }
     }
 
     var query = "" { didSet { if query != oldValue { refresh() } } }

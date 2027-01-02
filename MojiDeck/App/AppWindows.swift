@@ -14,7 +14,47 @@ enum MainPage: String {
 final class LibraryWindow: NSWindow {
     weak var gallery: GalleryModel?
 
+    // Plain Delete events may bypass performKeyEquivalent. Never take commands away
+    // from the draft editor, an input method or a sheet.
+    private func handleKaomojiKey(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, let gallery, gallery.page == .kaomoji,
+              attachedSheet == nil, !(firstResponder is NSTextView),
+              (firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return false }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if flags == [.command] {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "a": gallery.selectAllKaomoji()
+            case "c" where !gallery.kaomojiSelection.isEmpty:
+                gallery.copyKaomoji(gallery.kaomojiSelection)
+            default: return false
+            }
+            return true
+        }
+        guard flags.isEmpty, !gallery.kaomojiSelection.isEmpty else { return false }
+        switch Int(event.keyCode) {
+        case kVK_Delete, kVK_ForwardDelete:
+            if !event.isARepeat { gallery.deleteKaomoji(gallery.kaomojiSelection) }
+        case kVK_Escape: gallery.clearKaomojiSelection()
+        default: return false
+        }
+        return true
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        // SwiftUI may invoke the button after NSApp.currentEvent has already changed.
+        if let gallery, gallery.page == .kaomoji {
+            if event.type == .leftMouseDown {
+                gallery.kaomojiClick = (event.clickCount, event.modifierFlags)
+            } else if event.type == .keyDown {
+                gallery.kaomojiClick = nil
+                if handleKaomojiKey(event) { return }
+            }
+        }
+        super.sendEvent(event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if handleKaomojiKey(event) { return true }
         if event.type == .keyDown, gallery?.page == .kaomoji, attachedSheet == nil,
            event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command],
            [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)),
